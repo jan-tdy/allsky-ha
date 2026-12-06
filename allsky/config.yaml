@@ -15,6 +15,20 @@ startup: system
 boot: auto
 init: false
 full_access: true
+# full_access alone is a hardware-access flag, not a capability grant.
+# systemd (our PID 1) needs real Linux capabilities to manage cgroups,
+# mounts, and the system clock; `privileged` is HA's actual mechanism
+# for that — a specific capability list, not an all-or-nothing switch.
+# AppArmor's default Docker profile commonly blocks the mount/cgroup
+# operations systemd performs, hence apparmor: false. NONE OF THIS HAS
+# BEEN CONFIRMED WORKING ON REAL HAOS HARDWARE — see DOCS.md's
+# "Protection Mode" and "Known limitations" sections before relying on
+# this add-on.
+privileged:
+  - SYS_ADMIN
+  - SYS_RESOURCE
+  - SYS_TIME
+apparmor: false
 host_network: false
 ingress: true
 ingress_port: 80

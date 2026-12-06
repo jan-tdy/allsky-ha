@@ -16,13 +16,20 @@ Team); this repository's own code (Dockerfile, scripts, HA manifests) is
 separately MIT-licensed — see [`LICENSE`](LICENSE) and
 [`allsky/DOCS.md`](allsky/DOCS.md#attribution--licensing).
 
+> ⚠️ This add-on runs systemd as PID 1 inside its container — unusual
+> for an HA add-on, and **not confirmed working on real HAOS hardware**.
+> See [Architecture risk](allsky/DOCS.md#architecture-risk-please-read)
+> before installing.
+
 ## Install
 
 1. In Home Assistant: **Settings → Add-ons → Add-on Store → ⋮ → Repositories**,
    add `https://github.com/jan-tdy/allsky-ha`.
-2. Install the **"Allsky (unofficial)"** add-on, set your options, and
-   start it.
-3. Open it from the HA sidebar (Ingress) — or `http://<ha-host>:8092/` as a
+2. Install the **"Allsky (unofficial)"** add-on, set your options.
+3. **Turn off Protection Mode** for this add-on (Info tab) — required,
+   see [`allsky/DOCS.md`](allsky/DOCS.md#protection-mode-required--easy-to-miss) —
+   then start it.
+4. Open it from the HA sidebar (Ingress) — or `http://<ha-host>:8092/` as a
    fallback.
 
 Full details, options, device-passthrough rationale, and **known

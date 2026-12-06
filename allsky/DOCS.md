@@ -8,6 +8,18 @@ below. It grew out of
 [AllskyTeam/allsky discussion #5717](https://github.com/AllskyTeam/allsky/discussions/5717),
 where the approach was discussed with the Allsky maintainers.
 
+## Architecture risk (please read)
+
+> **This add-on's core mechanism — systemd running as PID 1 inside a
+> Supervisor-managed container — has no known precedent among published
+> HA add-ons and is NOT confirmed working on real HAOS hardware.** It's
+> a deliberate design choice (see "What this does" below), checked
+> against HA's own documentation on `full_access`/`privileged`/AppArmor,
+> but the gap between "documented as theoretically possible" and
+> "actually boots on your Pi" hasn't been closed by real-hardware
+> testing. See [Protection Mode](#protection-mode-required) — required
+> and easy to miss — and [Known limitations](#known-limitations).
+
 ## What this does
 
 - Builds a container with systemd running as PID 1 (not the Supervisor's
@@ -41,22 +53,44 @@ Changing these after the first boot has no effect on an already-installed
 Allsky — use the Allsky WebUI's own settings for that; these options only
 steer the one-time first-run install.
 
+## Protection Mode (required — easy to miss)
+
+**Supervisor does not actually grant `full_access`, `privileged`
+capabilities, or disable AppArmor just because `config.yaml` asks for
+them.** Every add-on runs with **Protection Mode on by default**, and
+while it's on, Supervisor silently withholds those regardless of what
+the add-on requests. You must turn it off for this specific add-on:
+
+**Settings → Add-ons → Allsky (unofficial) → Info tab → toggle
+"Protection mode" off**, then (re)start the add-on.
+
+Skip this and the container will very likely fail to start at all (no
+cgroup access for systemd to use as PID 1), or start with no real camera
+access even if it does come up. If you're not comfortable running an
+add-on without Protection Mode, this add-on's whole approach (unmodified
+Allsky, which itself expects broad system access) isn't a good fit —
+see [Architecture risk](#architecture-risk-please-read) above.
+
 ## Device access
 
-The add-on requests `full_access: true` (i.e. a privileged container),
-because Allsky needs direct access to whatever subset of the following
-the attached camera/sensors require, and this varies by hardware:
+The add-on requests `full_access: true` plus specific capabilities via
+`privileged:` (`SYS_ADMIN`, `SYS_RESOURCE`, `SYS_TIME`) and `apparmor:
+false` — only a `privileged` list and `apparmor` are HA's real mechanism
+for the capabilities/mount access systemd needs as PID 1; `full_access`
+alone is a hardware-access flag, not a capability grant. All of this
+requires Protection Mode off (above). Allsky needs direct access to
+whatever subset of the following the attached camera/sensors require,
+and this varies by hardware:
 
 - Raspberry Pi CSI camera: `/dev/video*`, `/dev/media*`, `/dev/dma_heap*`
-- USB cameras (ZWO, QHY, generic): `/dev/bus/usb`
+- USB cameras (ZWO, generic): `/dev/bus/usb`
 - GPIO/I2C sensors: `/dev/gpiochip*`, `/dev/i2c-*`
 
 `full_access` is broader than strictly necessary for any one camera, but
 narrower per-device passthrough isn't expressive enough in the add-on
-schema to cover "whichever of these exist on this specific host," and
-systemd itself also wants fairly broad container privileges to manage
-cgroups. If you're uncomfortable with that, you can fork this add-on and
-switch to an explicit `devices:` list for your specific hardware.
+schema to cover "whichever of these exist on this specific host." If
+you're uncomfortable with that, you can fork this add-on and switch to
+an explicit `devices:` list for your specific hardware.
 
 ## WebUI access
 
@@ -158,6 +192,10 @@ same as on a real Pi — it is not tied to this add-on's image version.
 
 ## Known limitations
 
+- **Biggest one**: systemd-as-PID-1 under Supervisor (see
+  [Architecture risk](#architecture-risk-please-read)) has no known
+  precedent and hasn't been confirmed on real HAOS hardware — it may
+  simply fail to boot, independent of anything Allsky-specific.
 - Only tested conceptually against the Allsky CSI-camera (RPi `libcamera`)
   path; ZWO USB cameras should work once `/dev/bus/usb` is reachable (it
   is, under `full_access`), but weren't the primary target of this first

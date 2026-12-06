@@ -39,3 +39,12 @@
 - Raise the first-run unit's `TimeoutStartSec` from 30 minutes to 2
   hours: install.sh's own documentation estimates full setup can take
   up to an hour on slower/lower-end supported Pi hardware.
+- Add `privileged: [SYS_ADMIN, SYS_RESOURCE, SYS_TIME]` and
+  `apparmor: false` to `config.yaml`: `full_access` alone is a
+  hardware-access flag, not a capability grant, and systemd (our PID 1)
+  needs real capabilities plus a non-default AppArmor profile to manage
+  cgroups/mounts. Document prominently that all of this (including
+  `full_access`) is withheld by Supervisor's default-on Protection Mode
+  regardless of what `config.yaml` requests, and that systemd-as-PID-1
+  under Supervisor has no known precedent and isn't confirmed to work
+  on real hardware yet.
