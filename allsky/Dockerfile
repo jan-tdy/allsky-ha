@@ -145,6 +145,8 @@ RUN chmod +x /usr/local/bin/whiptail \
              /etc/s6-overlay/s6-rc.d/allsky-ha-watchdog/run \
     && mkdir -p /etc/allsky-ha-enabled.d \
                 /run/allsky-ha-services \
-                /var/log/allsky-ha-services
+                /var/log/allsky-ha-services \
+    && touch /var/log/allsky-ha-first-run.log \
+    && chown allsky:allsky /var/log/allsky-ha-first-run.log
 
 ENTRYPOINT ["/init"]
