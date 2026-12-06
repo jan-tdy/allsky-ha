@@ -32,3 +32,10 @@
 - Remove `QHY` from the `camera_type` option: the pinned Allsky release's
   camera detection only probes for Raspberry Pi and ZWO USB cameras, so
   QHY could never actually complete first-run.
+- Scope the "did install.sh actually finish" status scan to the current
+  attempt's own output, not the cumulative, never-truncated first-run
+  log — otherwise a stale failure from an earlier boot could fail a
+  later, genuinely successful run.
+- Raise the first-run unit's `TimeoutStartSec` from 30 minutes to 2
+  hours: install.sh's own documentation estimates full setup can take
+  up to an hour on slower/lower-end supported Pi hardware.

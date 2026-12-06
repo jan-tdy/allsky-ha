@@ -20,7 +20,10 @@ Group=allsky
 WorkingDirectory=/home/allsky/allsky
 Environment=ALLSKY_HOME=/home/allsky/allsky
 ExecStart=/usr/local/bin/allsky-ha-first-run.sh
-TimeoutStartSec=1800
+# install.sh itself estimates full setup can take "up to an hour" on
+# slower/lower-end supported Pi hardware with cold package caches; this
+# leaves real margin above that rather than cutting it close.
+TimeoutStartSec=7200
 StandardOutput=journal
 StandardError=journal
 

@@ -93,21 +93,30 @@ export DEBIAN_FRONTEND=noninteractive
 
 echo "[allsky-ha] Launching upstream install.sh (unattended via whiptail shim)."
 install_rc=0
-./install.sh || install_rc=$?
+# install.sh's own output also goes into this attempt-only file (as well
+# as $LOG, via the script-wide `exec` redirection above), so the status
+# scan right below can look at just THIS run — $LOG accumulates across
+# every container start and is never truncated, so scanning it directly
+# would let a stale failure from an earlier boot fail a later, genuinely
+# successful run.
+RUN_LOG="$(mktemp /tmp/allsky-ha-install-run.XXXXXX)"
+./install.sh 2>&1 | tee -a "$RUN_LOG"
+install_rc="${PIPESTATUS[0]}"
 
 # install.sh can exit 0 ("success") while having actually stopped early —
 # e.g. STATUS_NO_REBOOT when it declines its own locale-change reboot
 # prompt, or STATUS_NOT_CONTINUE if a menu got cancelled — without having
 # run web-server setup, dependency installs, or the compile step. Exit
 # code alone can't tell these apart from a genuine full install, so also
-# scan the log it just wrote for its own status text.
+# scan this attempt's own output for its status text.
 if [ "$install_rc" -eq 0 ] && grep -qiE \
         'elected not to reboot|none selected|must reboot|desired locale not found' \
-        "$LOG"; then
-    echo "[allsky-ha] ERROR: install.sh exited 0 but its own log shows it stopped early"
+        "$RUN_LOG"; then
+    echo "[allsky-ha] ERROR: install.sh exited 0 but its own output shows it stopped early"
     echo "[allsky-ha] (declined reboot / cancelled menu), not finished. Treating as a failure."
     install_rc=1
 fi
+rm -f "$RUN_LOG"
 
 if [ "$install_rc" -eq 0 ]; then
     echo "[allsky-ha] install.sh finished successfully."
