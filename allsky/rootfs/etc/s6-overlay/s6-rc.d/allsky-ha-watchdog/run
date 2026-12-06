@@ -1,0 +1,6 @@
+#!/bin/sh
+# s6 longrun wrapper: just execs the real watchdog script in the
+# foreground, as s6 expects for a longrun service. See
+# /usr/local/bin/allsky-ha-watchdog.sh for what it actually does.
+exec 2>&1
+exec /usr/local/bin/allsky-ha-watchdog.sh

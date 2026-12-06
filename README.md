@@ -2,13 +2,17 @@
 
 An **unofficial** Home Assistant add-on that runs the unmodified
 [AllskyTeam/allsky](https://github.com/AllskyTeam/allsky) software inside
-a Debian + systemd container, shown in the HA sidebar via Ingress.
+a Debian + s6-overlay container, shown in the HA sidebar via Ingress.
 
 Born out of
 [AllskyTeam/allsky discussion #5717](https://github.com/AllskyTeam/allsky/discussions/5717),
-where the approach (Debian + systemd container running the real
-`install.sh`, device passthrough for cameras/GPIO) was worked out with the
-Allsky maintainers.
+where the approach (a container running the real `install.sh`, device
+passthrough for cameras/GPIO) was worked out with the Allsky maintainers.
+An earlier version ran systemd as PID 1 instead of s6-overlay; that was
+tried on real hardware and failed (see
+[Architecture risk](allsky/DOCS.md#architecture-risk-please-read)) —
+this is a from-scratch replacement, itself not yet confirmed working
+end-to-end.
 
 Not affiliated with or endorsed by the Allsky Team. Allsky itself is
 MIT-licensed (originally by Thomas Jacquin, now maintained by the Allsky
@@ -16,9 +20,10 @@ Team); this repository's own code (Dockerfile, scripts, HA manifests) is
 separately MIT-licensed — see [`LICENSE`](LICENSE) and
 [`allsky/DOCS.md`](allsky/DOCS.md#attribution--licensing).
 
-> ⚠️ This add-on runs systemd as PID 1 inside its container — unusual
-> for an HA add-on, and **not confirmed working on real HAOS hardware**.
-> See [Architecture risk](allsky/DOCS.md#architecture-risk-please-read)
+> ⚠️ This add-on's `systemctl` shim and service-supervision code are
+> new and **not yet confirmed working end-to-end on real HAOS
+> hardware** (the systemd-as-PID-1 approach they replaced was tried and
+> failed). See [Architecture risk](allsky/DOCS.md#architecture-risk-please-read)
 > before installing.
 
 > ⚠️ A Raspberry Pi CSI camera also needs its device tree overlay

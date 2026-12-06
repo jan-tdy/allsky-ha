@@ -1,0 +1,321 @@
+#!/bin/bash
+# Stand-in for systemctl. There is no real systemd in this container (see
+# the Dockerfile's "base OS" comment and allsky/DOCS.md's "Architecture
+# risk" section for why: HA Supervisor never grants add-on containers
+# real Docker --privileged mode, which systemd needs to manage cgroups as
+# an init system, confirmed by an actual crash on real hardware).
+#
+# install.sh (and scripts it calls, and Allsky's own capture/periodic
+# services) still assume a working `systemctl`, and still write real
+# systemd unit files to the usual paths. This script reads those unit
+# files itself and manages each named service as a plain background
+# process — no cgroups, no dependency ordering, no socket activation, no
+# Restart= handling (that's instead handled by allsky-ha-watchdog.sh,
+# which periodically restarts anything "enabled" that isn't running).
+#
+# This is a deliberate simplification, not a reimplementation of
+# systemd — it supports only what install.sh and Allsky's own units
+# actually use: ExecStart, ExecStartPre, User, Group, WorkingDirectory,
+# Environment=, EnvironmentFile=, and PIDFile= (for a Type=forking
+# daemon like lighttpd, which daemonizes itself — without reading
+# PIDFile= back, we'd lose track of its real PID the moment it forks).
+# Unsupported directives (Type=notify/dbus specifics, Sockets, timers,
+# templated units, Requires=/After= ordering, etc.) are silently ignored.
+# If a real-world unit needs more than this, this script is the place to
+# extend — not a reason to assume it "just works" like real systemd did.
+set -u
+
+UNIT_DIRS=(/etc/systemd/system /lib/systemd/system /usr/lib/systemd/system)
+STATE_DIR="/run/allsky-ha-services"
+LOG_DIR="/var/log/allsky-ha-services"
+ENABLED_DIR="/etc/allsky-ha-enabled.d"
+mkdir -p "$STATE_DIR" "$LOG_DIR" "$ENABLED_DIR"
+
+normalize_name() {
+    local n="$1"
+    case "$n" in
+        *.service) echo "$n" ;;
+        *) echo "${n}.service" ;;
+    esac
+}
+
+find_unit_file() {
+    local name="$1" dir
+    for dir in "${UNIT_DIRS[@]}"; do
+        if [ -f "${dir}/${name}" ]; then
+            echo "${dir}/${name}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# unit_get UNIT_FILE KEY — first value of KEY= in the [Service] section.
+unit_get() {
+    local unit_file="$1" key="$2"
+    awk -v key="$key" '
+        /^\[Service\]/ { insvc=1; next }
+        /^\[/ { insvc=0 }
+        insvc && index($0, key "=") == 1 {
+            sub("^" key "=", "")
+            print
+            exit
+        }
+    ' "$unit_file"
+}
+
+# unit_get_all UNIT_FILE KEY — every value of KEY= in the [Service] section,
+# one per line (for ExecStartPre=, Environment=, which can repeat).
+unit_get_all() {
+    local unit_file="$1" key="$2"
+    awk -v key="$key" '
+        /^\[Service\]/ { insvc=1; next }
+        /^\[/ { insvc=0 }
+        insvc && index($0, key "=") == 1 {
+            sub("^" key "=", "")
+            print
+        }
+    ' "$unit_file"
+}
+
+pidfile_path() { echo "${STATE_DIR}/${1%.service}.pid"; }
+log_path() { echo "${LOG_DIR}/${1%.service}.log"; }
+enabled_marker() { echo "${ENABLED_DIR}/${1}"; }
+
+# Real PID we're tracking for NAME, whether from our own fork or from the
+# unit's own PIDFile= (Type=forking daemons like lighttpd rewrite that
+# file themselves after daemonizing).
+tracked_pid() {
+    local name="$1" unit_file pidfile_directive our_pidfile
+    our_pidfile="$(pidfile_path "$name")"
+    unit_file="$(find_unit_file "$name" 2>/dev/null)"
+    if [ -n "${unit_file:-}" ]; then
+        pidfile_directive="$(unit_get "$unit_file" PIDFile)"
+        if [ -n "$pidfile_directive" ] && [ -f "$pidfile_directive" ]; then
+            cat "$pidfile_directive"
+            return 0
+        fi
+    fi
+    [ -f "$our_pidfile" ] && cat "$our_pidfile"
+}
+
+is_running() {
+    local pid
+    pid="$(tracked_pid "$1")"
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+run_as() {
+    # run_as USER WORKDIR -- CMD... : exec CMD as USER (root if empty),
+    # from WORKDIR (unchanged if empty). Used for both ExecStartPre (waited
+    # on) and the final ExecStart (backgrounded by the caller).
+    local user="$1" workdir="$2"
+    shift 2
+    [ "${1:-}" = "--" ] && shift
+    if [ -n "$workdir" ]; then
+        cd "$workdir" 2>/dev/null || true
+    fi
+    if [ -n "$user" ] && [ "$user" != "root" ]; then
+        exec su -s /bin/sh -c "exec \"\$@\"" "$user" -- "$@"
+    else
+        exec "$@"
+    fi
+}
+
+do_start() {
+    local name unit_file user group workdir pidfile_directive env_file
+    local exec_start pre line pid i
+    name="$(normalize_name "$1")"
+
+    if is_running "$name"; then
+        echo "[systemctl-shim] ${name} already running."
+        return 0
+    fi
+
+    unit_file="$(find_unit_file "$name")" || {
+        echo "[systemctl-shim] ERROR: no unit file found for ${name} (looked in: ${UNIT_DIRS[*]})" >&2
+        return 1
+    }
+
+    user="$(unit_get "$unit_file" User)"
+    group="$(unit_get "$unit_file" Group)"
+    workdir="$(unit_get "$unit_file" WorkingDirectory)"
+    env_file="$(unit_get "$unit_file" EnvironmentFile)"
+    exec_start="$(unit_get "$unit_file" ExecStart)"
+
+    if [ -z "$exec_start" ]; then
+        echo "[systemctl-shim] ERROR: ${unit_file} has no ExecStart=" >&2
+        return 1
+    fi
+    # Strip systemd's "failure is ignored" prefix, if present.
+    exec_start="${exec_start#-}"
+
+    while IFS= read -r line; do
+        [ -n "$line" ] && export "${line%%=*}"="${line#*=}"
+    done < <(unit_get_all "$unit_file" Environment)
+
+    if [ -n "$env_file" ] && [ -f "${env_file#-}" ]; then
+        set -a
+        # shellcheck disable=SC1090
+        . "${env_file#-}"
+        set +a
+    fi
+
+    while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        line="${line#-}"
+        echo "[systemctl-shim] ExecStartPre: ${line}"
+        if ! ( run_as "$user" "$workdir" -- sh -c "$line" ); then
+            echo "[systemctl-shim] ERROR: ExecStartPre failed for ${name}: ${line}" >&2
+            return 1
+        fi
+    done < <(unit_get_all "$unit_file" ExecStartPre)
+
+    : > "$(log_path "$name")"
+    ( run_as "$user" "$workdir" -- sh -c "$exec_start" ) >>"$(log_path "$name")" 2>&1 &
+    pid=$!
+    disown "$pid" 2>/dev/null
+    echo "$pid" > "$(pidfile_path "$name")"
+
+    # Give it a moment, then prefer the unit's own PIDFile= if it declared
+    # one (Type=forking daemons rewrite it after daemonizing — our $pid
+    # above is then a short-lived parent, not the real, long-lived
+    # process).
+    pidfile_directive="$(unit_get "$unit_file" PIDFile)"
+    if [ -n "$pidfile_directive" ]; then
+        for i in 1 2 3 4 5 6 7 8 9 10; do
+            [ -f "$pidfile_directive" ] && break
+            sleep 0.5
+        done
+    else
+        sleep 0.5
+    fi
+
+    if is_running "$name"; then
+        echo "[systemctl-shim] Started ${name} (pid $(tracked_pid "$name"))."
+        return 0
+    fi
+    echo "[systemctl-shim] ERROR: ${name} is not running after start; see ${LOG_DIR}/$(basename "$(log_path "$name")")" >&2
+    return 1
+}
+
+do_stop() {
+    local name pid
+    name="$(normalize_name "$1")"
+    pid="$(tracked_pid "$name")"
+    if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+        echo "[systemctl-shim] ${name} already stopped."
+        rm -f "$(pidfile_path "$name")"
+        return 0
+    fi
+    kill -TERM "$pid" 2>/dev/null
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.5
+    done
+    kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null
+    rm -f "$(pidfile_path "$name")"
+    echo "[systemctl-shim] Stopped ${name}."
+    return 0
+}
+
+do_restart() {
+    do_stop "$1"
+    do_start "$1"
+}
+
+cmd="${1:-}"
+shift || true
+
+now=0
+args=()
+for a in "$@"; do
+    case "$a" in
+        --now) now=1 ;;
+        -*) ;; # ignore other flags we don't understand (--quiet, --no-block, ...)
+        *) args+=("$a") ;;
+    esac
+done
+
+case "$cmd" in
+    daemon-reload|daemon-reexec|reset-failed)
+        exit 0
+        ;;
+    start)
+        rc=0
+        for n in "${args[@]}"; do do_start "$n" || rc=1; done
+        exit $rc
+        ;;
+    stop)
+        for n in "${args[@]}"; do do_stop "$n"; done
+        exit 0
+        ;;
+    restart|try-restart)
+        rc=0
+        for n in "${args[@]}"; do do_restart "$n" || rc=1; done
+        exit $rc
+        ;;
+    enable)
+        for n in "${args[@]}"; do
+            : > "$(enabled_marker "$(normalize_name "$n")")"
+            echo "[systemctl-shim] Enabled ${n} (will be (re)started on every container start)."
+        done
+        if [ "$now" = 1 ]; then
+            rc=0
+            for n in "${args[@]}"; do do_start "$n" || rc=1; done
+            exit $rc
+        fi
+        exit 0
+        ;;
+    disable)
+        for n in "${args[@]}"; do rm -f "$(enabled_marker "$(normalize_name "$n")")"; done
+        if [ "$now" = 1 ]; then
+            for n in "${args[@]}"; do do_stop "$n"; done
+        fi
+        exit 0
+        ;;
+    is-active)
+        rc=0
+        for n in "${args[@]}"; do
+            if is_running "$(normalize_name "$n")"; then
+                echo "active"
+            else
+                echo "inactive"
+                rc=3
+            fi
+        done
+        exit $rc
+        ;;
+    is-enabled)
+        rc=0
+        for n in "${args[@]}"; do
+            if [ -f "$(enabled_marker "$(normalize_name "$n")")" ]; then
+                echo "enabled"
+            else
+                echo "disabled"
+                rc=1
+            fi
+        done
+        exit $rc
+        ;;
+    status)
+        rc=0
+        for n in "${args[@]}"; do
+            name="$(normalize_name "$n")"
+            if is_running "$name"; then
+                echo "${name}: active (pid $(tracked_pid "$name"))"
+            else
+                echo "${name}: inactive"
+                rc=3
+            fi
+        done
+        exit $rc
+        ;;
+    *)
+        # Unknown/unused subcommand (mask, show, list-units, ...): don't
+        # hard-fail install.sh over something it probably calls
+        # defensively. Logged so it's visible if that assumption is wrong.
+        echo "[systemctl-shim] NOTE: ignoring unsupported 'systemctl ${cmd}' (args: ${args[*]:-})" >&2
+        exit 0
+        ;;
+esac

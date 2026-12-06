@@ -16,24 +16,34 @@ ENV DEBIAN_FRONTEND=noninteractive \
     LANGUAGE=en_US:en \
     LC_ALL=en_US.UTF-8
 
-# --- base OS + systemd-as-PID1 ---------------------------------------------
-# Allsky's install.sh is designed for a full Raspberry Pi OS / Debian
-# system: it expects systemd units it creates to actually start, sudo to
-# work, and apt/git/make to be available. Per the design discussed in
-# https://github.com/AllskyTeam/allsky/discussions/5717 (comments from
-# @benhartwich and @EricClaeys), the least-assumption way to keep upstream
-# upgrades working is to run systemd as PID 1 inside the container and let
-# the real, unmodified installer manage its own services.
+# --- base OS -----------------------------------------------------------------
+# NOTE, history: this image used to run systemd as PID 1, on the theory
+# that Allsky's own install.sh (which creates and manages real systemd
+# services for lighttpd/php-fpm/rsyslog/its own capture process) would
+# "just work" unmodified. That was wrong, confirmed on real hardware: HA
+# Supervisor never grants add-on containers real Docker --privileged mode
+# (checked against Supervisor's own source — `full_access`/`privileged:`
+# in config.yaml only add a device cgroup rule and a specific capability
+# list, never `Privileged: true`, and Supervisor sets no cgroup namespace
+# or /sys/fs/cgroup mount for add-ons either). Without that, systemd can't
+# take over as an init system and exits almost instantly, before it can
+# even write anything to stdout — exactly what happened. See
+# allsky/DOCS.md's "Architecture risk" section for the full story.
+#
+# This image now uses s6-overlay (the standard init for HA add-ons) and a
+# small `systemctl` shim (see rootfs/usr/local/bin/systemctl) that makes
+# install.sh's own `systemctl start/enable/...` calls manage plain
+# background processes instead of talking to a real systemd — see that
+# script's own comments for exactly how, and its documented limitations.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        systemd \
-        systemd-sysv \
-        dbus \
         sudo \
         git \
         curl \
         gnupg \
+        xz-utils \
         ca-certificates \
         locales \
+        tzdata \
         whiptail \
         dialog \
         jq \
@@ -43,6 +53,39 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && locale-gen \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
+
+# --- s6-overlay (init) -------------------------------------------------------
+# Verified against https://github.com/home-assistant/docker-base's own
+# Dockerfile: current HA base images bundle s6-overlay v3.2.3.2 this same
+# way. We install it ourselves here rather than switching BUILD_FROM to
+# one of those images, since their exact per-arch tag names weren't
+# something this session could confirm from outside; `debian:bookworm-slim`
+# (set in build.yaml) stays the base.
+ARG S6_OVERLAY_VERSION=3.2.3.2
+ARG TARGETARCH
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+        arm64) s6arch="aarch64" ;; \
+        amd64) s6arch="x86_64" ;; \
+        *) echo "unsupported TARGETARCH=${TARGETARCH} for s6-overlay" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/s6-overlay-noarch.tar.xz \
+        "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz"; \
+    curl -fsSL -o "/tmp/s6-overlay-${s6arch}.tar.xz" \
+        "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-${s6arch}.tar.xz"; \
+    curl -fsSL -o /tmp/s6-overlay-symlinks-noarch.tar.xz \
+        "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-symlinks-noarch.tar.xz"; \
+    curl -fsSL -o "/tmp/s6-overlay-symlinks-${s6arch}.tar.xz" \
+        "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-symlinks-arch.tar.xz"; \
+    tar -C / -Jxpf /tmp/s6-overlay-noarch.tar.xz; \
+    tar -C / -Jxpf "/tmp/s6-overlay-${s6arch}.tar.xz"; \
+    tar -C / -Jxpf /tmp/s6-overlay-symlinks-noarch.tar.xz; \
+    tar -C / -Jxpf "/tmp/s6-overlay-symlinks-${s6arch}.tar.xz"; \
+    rm -f /tmp/s6-overlay-*.tar.xz
+
+ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
+    S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0 \
+    S6_CMD_WAIT_FOR_SERVICES=1
 
 # --- Raspberry Pi camera probe tools (arm64 only) ---------------------------
 # install.sh's camera detection runs BEFORE its own web-server/dependency
@@ -56,7 +99,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # ahead of first-run, so camera detection has something to find. This is
 # skipped on amd64, where no Pi CSI camera applies anyway — ZWO/QHY USB
 # camera detection only needs `lsusb` (usbutils, installed above).
-ARG TARGETARCH
 RUN set -eux; \
     if [ "${TARGETARCH}" = "arm64" ]; then \
         curl -fsSL https://archive.raspberrypi.com/debian/raspberrypi.gpg.key \
@@ -69,26 +111,10 @@ RUN set -eux; \
         rm -rf /var/lib/apt/lists/*; \
     fi
 
-# Trim the systemd unit graph down to what a container actually needs,
-# following the common "systemd in Docker" pattern (as used by e.g.
-# jrei/systemd-debian) so boot is fast and nothing tries to touch real
-# hardware consoles, swap, etc. that don't make sense in a container.
-RUN (cd /lib/systemd/system/sysinit.target.wants/ && \
-        for unit in *; do \
-            [ "$unit" = "systemd-tmpfiles-setup.service" ] || rm -f "$unit"; \
-        done) ; \
-    rm -f /lib/systemd/system/multi-user.target.wants/* ; \
-    rm -f /etc/systemd/system/*.wants/* ; \
-    rm -f /lib/systemd/system/local-fs.target.wants/* ; \
-    rm -f /lib/systemd/system/sockets.target.wants/*udev* ; \
-    rm -f /lib/systemd/system/sockets.target.wants/*initctl* ; \
-    rm -f /lib/systemd/system/basic.target.wants/* ; \
-    true
-
 # --- non-root "allsky" user -------------------------------------------------
 # install.sh assumes a regular user with passwordless sudo (the normal
 # Raspberry Pi OS setup), not root — it writes to $HOME, enables services
-# via `sudo systemctl`, etc.
+# via `sudo systemctl` (our shim, see above), etc.
 RUN useradd -m -s /bin/bash allsky \
     && echo "allsky ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/allsky \
     && chmod 0440 /etc/sudoers.d/allsky
@@ -97,7 +123,7 @@ RUN useradd -m -s /bin/bash allsky \
 # Cloned into a "seed" directory, not ALLSKY_HOME itself: the live
 # ALLSKY_HOME (/home/allsky/allsky) becomes a symlink into /data/allsky —
 # Supervisor's persistent per-add-on storage — created on first boot by
-# allsky-ha-persist-init.service, so an add-on image update/reinstall
+# the allsky-ha-init s6 oneshot, so an add-on image update/reinstall
 # (which replaces this container's writable layer) doesn't wipe the
 # installed Allsky tree, its settings, or captured images.
 USER allsky
@@ -107,17 +133,18 @@ RUN git clone --branch "${ALLSKY_VERSION}" --depth 1 \
 
 USER root
 
-# --- add-on specific overlay (whiptail shim, first-run script, unit) -------
+# --- add-on specific overlay (whiptail/systemctl shims, s6 services) -------
 COPY rootfs/ /
 RUN chmod +x /usr/local/bin/whiptail \
+             /usr/local/bin/systemctl \
              /usr/local/bin/allsky-ha-options.sh \
              /usr/local/bin/allsky-ha-persist-init.sh \
              /usr/local/bin/allsky-ha-first-run.sh \
-    && mkdir -p /etc/systemd/system/multi-user.target.wants \
-    && ln -sf /etc/systemd/system/allsky-ha-persist-init.service \
-              /etc/systemd/system/multi-user.target.wants/allsky-ha-persist-init.service \
-    && ln -sf /etc/systemd/system/allsky-ha-first-run.service \
-              /etc/systemd/system/multi-user.target.wants/allsky-ha-first-run.service
+             /usr/local/bin/allsky-ha-first-run-wrapper.sh \
+             /usr/local/bin/allsky-ha-watchdog.sh \
+             /etc/s6-overlay/s6-rc.d/allsky-ha-watchdog/run \
+    && mkdir -p /etc/allsky-ha-enabled.d \
+                /run/allsky-ha-services \
+                /var/log/allsky-ha-services
 
-STOPSIGNAL SIGRTMIN+3
-ENTRYPOINT ["/sbin/init"]
+ENTRYPOINT ["/init"]

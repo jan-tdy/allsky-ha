@@ -1,11 +1,12 @@
 #!/bin/bash
 # Runs once, on the container's first boot, as the "allsky" user, via the
-# allsky-ha-first-run.service systemd oneshot unit. It drives the real,
-# unmodified upstream install.sh non-interactively (see the "whiptail"
-# shim in this same directory for how that works) so that normal Allsky
-# upgrades (through the Allsky WebUI's own "Update" button, which uses
-# install.sh --update) keep working afterwards, per the design discussed
-# in https://github.com/AllskyTeam/allsky/discussions/5717.
+# allsky-ha-first-run s6 oneshot (see allsky-ha-first-run-wrapper.sh,
+# which drops to this user before exec'ing this script). It drives the
+# real, unmodified upstream install.sh non-interactively (see the
+# "whiptail" shim in this same directory for how that works) so that
+# normal Allsky upgrades (through the Allsky WebUI's own "Update" button,
+# which uses install.sh --update) keep working afterwards, per the design
+# discussed in https://github.com/AllskyTeam/allsky/discussions/5717.
 #
 # Deliberately does NOT pass --skip/--skip2: in the pinned install.sh,
 # those make install_webserver_et_al() and install_dependencies_etc()
@@ -19,9 +20,9 @@
 # before first-run can succeed — see DOCS.md.
 set -uo pipefail
 
-# Defensive default: systemd's per-unit environment isn't guaranteed to
-# inherit the image's `ENV ALLSKY_HOME=...` just because PID 1 had it, so
-# allsky-ha-first-run.service also sets this explicitly via `Environment=`.
+# Defensive default: nothing explicitly exports the image's
+# `ENV ALLSKY_HOME=...` into this script's environment (it's invoked via
+# `su -l`, which starts a fresh login environment).
 ALLSKY_HOME="${ALLSKY_HOME:-/home/allsky/allsky}"
 
 # The marker MUST live inside ${ALLSKY_HOME}, not ${HOME}: ${HOME}
@@ -68,9 +69,15 @@ export LANGUAGE="${ALLSKY_HA_LOCALE%%.*}:en"
 export LC_ALL="${ALLSKY_HA_LOCALE}"
 
 # --- timezone ----------------------------------------------------------------
-if [ -n "${ALLSKY_HA_TIMEZONE}" ] && command -v timedatectl >/dev/null 2>&1; then
-    sudo timedatectl set-timezone "${ALLSKY_HA_TIMEZONE}" || \
-        echo "[allsky-ha] WARN: could not set timezone to ${ALLSKY_HA_TIMEZONE}."
+# No systemd/dbus in this container (see Dockerfile), so no timedatectl —
+# set it the plain Debian way instead.
+if [ -n "${ALLSKY_HA_TIMEZONE}" ]; then
+    if [ -f "/usr/share/zoneinfo/${ALLSKY_HA_TIMEZONE}" ]; then
+        sudo ln -sf "/usr/share/zoneinfo/${ALLSKY_HA_TIMEZONE}" /etc/localtime
+        echo "${ALLSKY_HA_TIMEZONE}" | sudo tee /etc/timezone >/dev/null
+    else
+        echo "[allsky-ha] WARN: unknown timezone ${ALLSKY_HA_TIMEZONE} (no /usr/share/zoneinfo/${ALLSKY_HA_TIMEZONE}), leaving unset."
+    fi
 fi
 
 # --- run the unmodified upstream installer, unattended ---------------------

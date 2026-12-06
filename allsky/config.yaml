@@ -5,7 +5,7 @@ slug: "allsky"
 description: >-
   Unofficial Home Assistant add-on wrapping the upstream AllskyTeam/allsky
   software (https://github.com/AllskyTeam/allsky), unmodified, inside a
-  Debian + systemd container. Not affiliated with or endorsed by the
+  Debian + s6-overlay container. Not affiliated with or endorsed by the
   Allsky Team.
 url: "https://github.com/jan-tdy/allsky-ha"
 arch:
@@ -15,15 +15,22 @@ startup: system
 boot: auto
 init: false
 full_access: true
-# full_access alone is a hardware-access flag, not a capability grant.
-# systemd (our PID 1) needs real Linux capabilities to manage cgroups,
-# mounts, and the system clock; `privileged` is HA's actual mechanism
-# for that — a specific capability list, not an all-or-nothing switch.
-# AppArmor's default Docker profile commonly blocks the mount/cgroup
-# operations systemd performs, hence apparmor: false. NONE OF THIS HAS
-# BEEN CONFIRMED WORKING ON REAL HAOS HARDWARE — see DOCS.md's
-# "Protection Mode" and "Known limitations" sections before relying on
-# this add-on.
+# full_access: true is for camera/device passthrough (CSI, USB, GPIO —
+# see DOCS.md's "Device access"), not related to the init system.
+#
+# HISTORY: this add-on used to run systemd as PID 1 and also carried
+# `privileged: [SYS_ADMIN, SYS_RESOURCE, SYS_TIME]` + `apparmor: false`
+# for systemd's own cgroup/mount management. That architecture was
+# confirmed broken on real hardware (HA Supervisor never grants add-ons
+# real Docker --privileged, which systemd needs) and has been replaced
+# with s6-overlay + a `systemctl` shim — see the Dockerfile and
+# DOCS.md's "Architecture risk" section. SYS_ADMIN is kept because the
+# first-run script's `sudo hostname` fallback (used when hostnamectl
+# isn't available, which it now never is) needs it to call
+# sethostname(). SYS_RESOURCE/SYS_TIME and apparmor: false are a
+# conservative carry-over from the old design, not re-verified as
+# still necessary post-rewrite — worth revisiting once this is
+# confirmed working, but not removed speculatively here.
 privileged:
   - SYS_ADMIN
   - SYS_RESOURCE
