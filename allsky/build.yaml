@@ -5,7 +5,8 @@ build_from:
 args:
   # Pin which upstream AllskyTeam/allsky git ref gets cloned into the image.
   # Bump this (and config.yaml's "version") to track a newer Allsky release,
-  # then push a tag — the workflow in .github/workflows/build.yml rebuilds
+  # then push to main (or run the workflow manually) — .github/workflows/build.yml
+  # triggers on pushes to main under allsky/**, not on tags, and rebuilds
   # and republishes the image for both architectures.
   ALLSKY_VERSION: "v2026.10.01_01"
 labels:

@@ -3,7 +3,14 @@ Description=Allsky HA add-on: unattended first-run install
 Documentation=https://github.com/jan-tdy/allsky-ha
 After=network-online.target
 Wants=network-online.target
-Before=lighttpd.service
+# Deliberately no Before=lighttpd.service: install.sh itself runs
+# `sudo systemctl start lighttpd` synchronously from inside this oneshot's
+# ExecStart. A plain `systemctl start` blocks waiting for the target unit
+# to become active; an explicit Before= here would in turn make systemd
+# withhold starting lighttpd.service until THIS unit reaches "active" —
+# which never happens until install.sh's own blocking `systemctl start
+# lighttpd` call returns. That's a deadlock, only broken by
+# TimeoutStartSec killing this unit.
 
 [Service]
 Type=oneshot

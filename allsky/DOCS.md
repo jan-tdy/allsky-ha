@@ -166,6 +166,12 @@ same as on a real Pi — it is not tied to this add-on's image version.
   is itself Pi-oriented in places (e.g. `vcgencmd`, `rpi.gpio` handling) —
   expect some Pi-specific Allsky features to be unavailable off real Pi
   hardware regardless of what runs this add-on.
+- The Raspberry Pi CSI camera probe tools (`rpicam-apps-lite`, from
+  Raspberry Pi's own apt repository, `archive.raspberrypi.com/debian`)
+  are only installed on the `aarch64` image — there's no CSI camera to
+  probe for on `amd64` anyway. If you're on `amd64` with a USB camera
+  (ZWO/QHY), that's unaffected: USB detection only needs `lsusb`
+  (`usbutils`), which is installed on both architectures.
 - Running systemd as PID 1 inside a Supervisor-managed container is an
   uncommon pattern for HA add-ons; if Supervisor changes how it manages
   `full_access`/`init: false` containers in the future, this may need

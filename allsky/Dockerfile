@@ -31,16 +31,43 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         sudo \
         git \
         curl \
+        gnupg \
         ca-certificates \
         locales \
         whiptail \
         dialog \
         jq \
         gawk \
+        usbutils \
     && sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen \
     && locale-gen \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
+
+# --- Raspberry Pi camera probe tools (arm64 only) ---------------------------
+# install.sh's camera detection runs BEFORE its own web-server/dependency
+# install step and hard-exits if it finds no camera (get_connected_cameras).
+# Its Raspberry Pi probe shells out to rpicam-still/libcamera-still, and
+# neither exists in vanilla Debian at all — they're only packaged
+# (as rpicam-apps/rpicam-apps-lite) in Raspberry Pi's own apt repository,
+# archive.raspberrypi.com/debian, which does serve bookworm/arm64 (verified
+# against its Release file and Packages index). So on arm64 that repo and
+# its lightweight (no desktop/Qt deps) app package are added at build time,
+# ahead of first-run, so camera detection has something to find. This is
+# skipped on amd64, where no Pi CSI camera applies anyway — ZWO/QHY USB
+# camera detection only needs `lsusb` (usbutils, installed above).
+ARG TARGETARCH
+RUN set -eux; \
+    if [ "${TARGETARCH}" = "arm64" ]; then \
+        curl -fsSL https://archive.raspberrypi.com/debian/raspberrypi.gpg.key \
+            | gpg --dearmor -o /usr/share/keyrings/raspberrypi-archive-keyring.gpg; \
+        echo "deb [signed-by=/usr/share/keyrings/raspberrypi-archive-keyring.gpg] http://archive.raspberrypi.com/debian/ bookworm main" \
+            > /etc/apt/sources.list.d/raspi.list; \
+        apt-get update; \
+        apt-get install -y --no-install-recommends rpicam-apps-lite; \
+        apt-get clean; \
+        rm -rf /var/lib/apt/lists/*; \
+    fi
 
 # Trim the systemd unit graph down to what a container actually needs,
 # following the common "systemd in Docker" pattern (as used by e.g.
