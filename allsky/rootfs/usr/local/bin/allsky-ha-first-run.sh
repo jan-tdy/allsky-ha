@@ -1,0 +1,72 @@
+#!/bin/bash
+# Runs once, on the container's first boot, as the "allsky" user, via the
+# allsky-ha-first-run.service systemd oneshot unit. It drives the real,
+# unmodified upstream install.sh non-interactively (see the "whiptail"
+# shim in this same directory for how that works) so that normal Allsky
+# upgrades (through the Allsky WebUI's own "Update" button, which uses
+# install.sh --update) keep working afterwards, per the design discussed
+# in https://github.com/AllskyTeam/allsky/discussions/5717.
+set -uo pipefail
+
+MARKER="${HOME}/.ha-install-complete"
+LOG="/var/log/allsky-ha-first-run.log"
+
+exec > >(tee -a "$LOG") 2>&1
+
+if [ -f "$MARKER" ]; then
+    echo "[allsky-ha] Allsky already installed (marker ${MARKER} present); skipping first-run install."
+    exit 0
+fi
+
+source /usr/local/bin/allsky-ha-options.sh
+
+echo "[allsky-ha] Starting unattended first-run install."
+echo "[allsky-ha] hostname=${ALLSKY_HA_HOSTNAME} locale=${ALLSKY_HA_LOCALE} camera_type=${ALLSKY_HA_CAMERA_TYPE} timezone=${ALLSKY_HA_TIMEZONE:-<unset>}"
+
+# --- hostname -------------------------------------------------------------
+if command -v hostnamectl >/dev/null 2>&1; then
+    sudo hostnamectl set-hostname "${ALLSKY_HA_HOSTNAME}" || \
+        echo "[allsky-ha] WARN: hostnamectl failed, continuing with container's default hostname."
+else
+    sudo hostname "${ALLSKY_HA_HOSTNAME}" || true
+fi
+
+# --- locale ----------------------------------------------------------------
+if ! locale -a 2>/dev/null | grep -qi "^$(echo "${ALLSKY_HA_LOCALE}" | tr -d '-' | sed 's/UTF8/UTF-8/')$"; then
+    echo "[allsky-ha] Generating locale ${ALLSKY_HA_LOCALE}."
+    echo "${ALLSKY_HA_LOCALE} UTF-8" | sudo tee -a /etc/locale.gen >/dev/null
+    sudo locale-gen "${ALLSKY_HA_LOCALE}" || \
+        echo "[allsky-ha] WARN: locale-gen failed for ${ALLSKY_HA_LOCALE}, continuing anyway."
+fi
+export LANG="${ALLSKY_HA_LOCALE}"
+export LANGUAGE="${ALLSKY_HA_LOCALE%%.*}:en"
+export LC_ALL="${ALLSKY_HA_LOCALE}"
+
+# --- timezone ----------------------------------------------------------------
+if [ -n "${ALLSKY_HA_TIMEZONE}" ] && command -v timedatectl >/dev/null 2>&1; then
+    sudo timedatectl set-timezone "${ALLSKY_HA_TIMEZONE}" || \
+        echo "[allsky-ha] WARN: could not set timezone to ${ALLSKY_HA_TIMEZONE}."
+fi
+
+# --- run the unmodified upstream installer, unattended ---------------------
+cd "${ALLSKY_HOME}" || { echo "[allsky-ha] ERROR: ${ALLSKY_HOME} not found."; exit 1; }
+
+export ALLSKY_HA_UNATTENDED=1
+export ALLSKY_HA_DEFAULT_INPUT="${ALLSKY_HA_HOSTNAME}"
+export ALLSKY_HA_MENU_PREFERENCE="${ALLSKY_HA_CAMERA_TYPE}"
+export PATH="/usr/local/bin:${PATH}"
+export DEBIAN_FRONTEND=noninteractive
+
+echo "[allsky-ha] Launching upstream install.sh --skip (unattended via whiptail shim)."
+if ./install.sh --skip; then
+    echo "[allsky-ha] install.sh finished successfully."
+    date > "$MARKER"
+else
+    rc=$?
+    echo "[allsky-ha] ERROR: install.sh exited with status ${rc}."
+    echo "[allsky-ha] No marker file written, so this will retry on next container start."
+    echo "[allsky-ha] You can also run it by hand: 'ha addons terminal allsky' or 'docker exec -it addon_local_allsky bash', then re-run as the allsky user:"
+    echo "[allsky-ha]   su - allsky -c 'cd ${ALLSKY_HOME} && ALLSKY_HA_UNATTENDED=1 ./install.sh --skip'"
+    echo "[allsky-ha] or drop ALLSKY_HA_UNATTENDED to get the real interactive whiptail dialogs over a TTY instead."
+    exit "$rc"
+fi

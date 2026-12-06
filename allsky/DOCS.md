@@ -1,0 +1,149 @@
+# Allsky (unofficial) — Home Assistant add-on
+
+This add-on runs the unmodified [AllskyTeam/allsky](https://github.com/AllskyTeam/allsky)
+software inside a Debian + systemd container, managed by Home Assistant
+Supervisor. It is **not official, not affiliated with, and not endorsed by
+the Allsky Team** — see [Attribution & licensing](#attribution--licensing)
+below. It grew out of
+[AllskyTeam/allsky discussion #5717](https://github.com/AllskyTeam/allsky/discussions/5717),
+where the approach was discussed with the Allsky maintainers.
+
+## What this does
+
+- Builds a container with systemd running as PID 1 (not the Supervisor's
+  usual `tini`/s6 init), because Allsky's own `install.sh` creates and
+  manages real `systemd` services (`lighttpd`, `php-fpm`, `rsyslog`, and
+  Allsky's own capture/periodic/server services) and assumes they work.
+- Clones a **pinned** Allsky release at image build time (see
+  [Bumping the Allsky version](#bumping-the-allsky-version)).
+- On the container's **first boot only**, runs the real, upstream
+  `install.sh --skip` non-interactively (see
+  [How unattended install works](#how-unattended-install-works)) to finish
+  setup: install Allsky's own OS packages, compile its capture binary,
+  and enable its services.
+- After that, the add-on behaves like a normal Allsky install: use
+  Allsky's own WebUI to configure the camera, and use its own "Update"
+  button (`install.sh --update`) for future Allsky upgrades — this add-on
+  does not reimplement Allsky's installer logic, so upstream upgrades
+  should keep working the same way they do on a real Pi.
+
+## Options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `hostname` | `allsky` | Container hostname, and the default answer for install.sh's hostname prompt. |
+| `locale` | `en_US.UTF-8` | Locale generated and exported before install. |
+| `timezone` | *(empty)* | IANA timezone (e.g. `Europe/Madrid`); left alone if empty. |
+| `camera_type` | `RPi` | One of `RPi`, `ZWO`, `QHY`. Used as a hint for the first-run camera-selection dialog (see limitation below) — not a guarantee. |
+| `log_level` | `info` | Reserved for future use; not yet wired into Allsky's own logging. |
+
+Changing these after the first boot has no effect on an already-installed
+Allsky — use the Allsky WebUI's own settings for that; these options only
+steer the one-time first-run install.
+
+## Device access
+
+The add-on requests `full_access: true` (i.e. a privileged container),
+because Allsky needs direct access to whatever subset of the following
+the attached camera/sensors require, and this varies by hardware:
+
+- Raspberry Pi CSI camera: `/dev/video*`, `/dev/media*`, `/dev/dma_heap*`
+- USB cameras (ZWO, QHY, generic): `/dev/bus/usb`
+- GPIO/I2C sensors: `/dev/gpiochip*`, `/dev/i2c-*`
+
+`full_access` is broader than strictly necessary for any one camera, but
+narrower per-device passthrough isn't expressive enough in the add-on
+schema to cover "whichever of these exist on this specific host," and
+systemd itself also wants fairly broad container privileges to manage
+cgroups. If you're uncomfortable with that, you can fork this add-on and
+switch to an explicit `devices:` list for your specific hardware.
+
+## WebUI access
+
+- **Ingress** (default): the add-on shows up in the Home Assistant
+  sidebar, proxied through Supervisor.
+- **Direct port**: also published on host port `8092` → container port
+  `80`, in case Ingress doesn't get along with some part of Allsky's
+  WebUI (e.g. features that assume they're served from `/`).
+
+## How unattended install works
+
+Allsky's `install.sh` is written to be run interactively, via `whiptail`
+dialogs (locale, camera type, hostname, a final reboot prompt, etc.), and
+as of this writing has **no built-in non-interactive/unattended flag**.
+This add-on works around that with a shim: `rootfs/usr/local/bin/whiptail`
+is placed earlier on `PATH` than the real `/usr/bin/whiptail`, and while
+first-run is in progress it auto-answers every dialog:
+
+- yes/no and message dialogs: "Yes"/"OK" — **except** a yes/no dialog
+  whose text mentions "reboot," which gets "No," so install.sh's final
+  `sudo reboot now` is never triggered inside the container.
+- text-input dialogs: whatever default value `install.sh` itself offered
+  (if any), else `allsky` (or whatever `hostname` option you set).
+- menu dialogs (e.g. camera selection): the **first listed option**,
+  unless the `camera_type` add-on option text-matches one of the listed
+  menu tags, in which case that one is picked instead.
+
+**This is a best-effort, generic shim, not a guarantee.** It was written
+by reading `install.sh` from the outside, not by exhaustively testing
+every dialog it can show across every Allsky version. If first-run
+install doesn't fully complete (check the add-on log, and
+`/var/log/allsky-ha-first-run.log` inside the container), you can finish
+it by hand:
+
+```bash
+ha addons terminal allsky         # or: docker exec -it addon_local_allsky bash
+su - allsky
+cd ~/allsky
+ALLSKY_HA_UNATTENDED=1 ./install.sh --skip     # retry the unattended run, or
+./install.sh --skip                            # drop the env var for the real interactive whiptail dialogs
+```
+
+If you hit a dialog the shim answers wrong, please open an issue on this
+repo with the dialog text — the shim can usually be taught about it.
+
+## Bumping the Allsky version
+
+1. Edit `ALLSKY_VERSION` in `allsky/build.yaml` (and the matching default
+   in `allsky/Dockerfile`) to the new tag from
+   [AllskyTeam/allsky releases](https://github.com/AllskyTeam/allsky/releases).
+2. Bump this add-on's own `version` in `allsky/config.yaml`
+   (independent of Allsky's version — this is the add-on wrapper's own
+   version number) and add a line to `CHANGELOG.md`.
+3. Push a tag; `.github/workflows/build.yml` rebuilds and republishes the
+   multi-arch image.
+
+Note this only changes what a **fresh install** clones. An already-running
+add-on upgrades Allsky itself through Allsky's own WebUI "Update" button,
+same as on a real Pi — it is not tied to this add-on's image version.
+
+## Known limitations
+
+- Only tested conceptually against the Allsky CSI-camera (RPi `libcamera`)
+  path; ZWO/QHY USB cameras should work once `/dev/bus/usb` is reachable
+  (it is, under `full_access`), but weren't the primary target of this
+  first version.
+- `amd64` images exist for completeness/non-Pi HA hosts, but `install.sh`
+  is itself Pi-oriented in places (e.g. `vcgencmd`, `rpi.gpio` handling) —
+  expect some Pi-specific Allsky features to be unavailable off real Pi
+  hardware regardless of what runs this add-on.
+- Running systemd as PID 1 inside a Supervisor-managed container is an
+  uncommon pattern for HA add-ons; if Supervisor changes how it manages
+  `full_access`/`init: false` containers in the future, this may need
+  revisiting.
+- `log_level` is currently a placeholder option — Allsky's own log
+  verbosity is controlled by the normal Allsky WebUI settings.
+
+## Attribution & licensing
+
+- [AllskyTeam/allsky](https://github.com/AllskyTeam/allsky) is MIT
+  licensed, originally created by Thomas Jacquin and now maintained by the
+  Allsky Team. This add-on clones it, unmodified, from the upstream
+  repository at image build time — it does not vendor or redistribute
+  Allsky's source in this repo.
+- This add-on itself (the Dockerfile, scripts, and Home Assistant
+  manifests in this repository) is separate, original code, MIT licensed
+  by its own author (see this repo's `LICENSE`).
+- "Allsky" is the upstream project's name; this add-on is explicitly
+  labelled **"Allsky (unofficial)"** and carries no claim of endorsement
+  by, or affiliation with, the Allsky Team.

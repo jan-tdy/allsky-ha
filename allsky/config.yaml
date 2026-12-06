@@ -1,0 +1,41 @@
+---
+name: "Allsky (unofficial)"
+version: "0.1.0"
+slug: "allsky"
+description: >-
+  Unofficial Home Assistant add-on wrapping the upstream AllskyTeam/allsky
+  software (https://github.com/AllskyTeam/allsky), unmodified, inside a
+  Debian + systemd container. Not affiliated with or endorsed by the
+  Allsky Team.
+url: "https://github.com/jan-tdy/allsky-ha"
+arch:
+  - aarch64
+  - amd64
+startup: system
+boot: auto
+init: false
+full_access: true
+host_network: false
+ingress: true
+ingress_port: 80
+ingress_stream: true
+panel_icon: mdi:weather-night
+panel_title: Allsky
+webui: "http://[HOST]:[PORT:80]/"
+ports:
+  80/tcp: 8092
+ports_description:
+  80/tcp: "Allsky WebUI (lighttpd), alternative to Ingress"
+options:
+  hostname: "allsky"
+  locale: "en_US.UTF-8"
+  timezone: ""
+  camera_type: "RPi"
+  log_level: "info"
+schema:
+  hostname: "str"
+  locale: "str"
+  timezone: "str?"
+  camera_type: "list(RPi|ZWO|QHY)"
+  log_level: "list(debug|info|warning|error)"
+image: "ghcr.io/jan-tdy/allsky-ha-{arch}"

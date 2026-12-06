@@ -1,2 +1,30 @@
 # allsky-ha
-Just a Home Assistant App of [Allsky](https://github.com/AllskyTeam/allsky/discussions/5717)
+
+An **unofficial** Home Assistant add-on that runs the unmodified
+[AllskyTeam/allsky](https://github.com/AllskyTeam/allsky) software inside
+a Debian + systemd container, shown in the HA sidebar via Ingress.
+
+Born out of
+[AllskyTeam/allsky discussion #5717](https://github.com/AllskyTeam/allsky/discussions/5717),
+where the approach (Debian + systemd container running the real
+`install.sh`, device passthrough for cameras/GPIO) was worked out with the
+Allsky maintainers.
+
+Not affiliated with or endorsed by the Allsky Team. Allsky itself is
+MIT-licensed (originally by Thomas Jacquin, now maintained by the Allsky
+Team); this repository's own code (Dockerfile, scripts, HA manifests) is
+separately MIT-licensed — see [`LICENSE`](LICENSE) and
+[`allsky/DOCS.md`](allsky/DOCS.md#attribution--licensing).
+
+## Install
+
+1. In Home Assistant: **Settings → Add-ons → Add-on Store → ⋮ → Repositories**,
+   add `https://github.com/jan-tdy/allsky-ha`.
+2. Install the **"Allsky (unofficial)"** add-on, set your options, and
+   start it.
+3. Open it from the HA sidebar (Ingress) — or `http://<ha-host>:8092/` as a
+   fallback.
+
+Full details, options, device-passthrough rationale, and **known
+limitations of the unattended first-run install** (please read these
+before filing an issue) are in [`allsky/DOCS.md`](allsky/DOCS.md).

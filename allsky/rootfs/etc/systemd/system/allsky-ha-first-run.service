@@ -1,0 +1,20 @@
+[Unit]
+Description=Allsky HA add-on: unattended first-run install
+Documentation=https://github.com/jan-tdy/allsky-ha
+After=network-online.target
+Wants=network-online.target
+Before=lighttpd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=allsky
+Group=allsky
+WorkingDirectory=/home/allsky/allsky
+ExecStart=/usr/local/bin/allsky-ha-first-run.sh
+TimeoutStartSec=1800
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
