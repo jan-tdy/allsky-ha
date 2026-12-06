@@ -89,9 +89,14 @@ see [Architecture risk](#architecture-risk-please-read) above.
 camera needs its device tree overlay enabled in `config.txt`, on the
 **boot partition of the host** — not inside this add-on's container, and
 not something any Supervisor add-on, capability, or `full_access` can
-reach or substitute for. Until that overlay loads, `/dev/video*` and
-`/dev/media*` simply don't exist on the host at all, so there's nothing
-for this add-on to pass through.
+reach or substitute for. Until that overlay loads, the **CSI camera
+pipeline's own** `/dev/video*`/`/dev/media*` nodes (the sensor driver —
+e.g. `imx708`/`imx219` — and its associated `unicam`/CFE nodes) simply
+don't exist on the host at all, so there's nothing for this add-on to
+pass through. (Other `/dev/video*` nodes can still exist without any
+camera attached — the SoC's own `bcm2835-codec`/`bcm2835-isp` drivers
+register theirs independently — so their mere presence doesn't mean a
+camera overlay is loaded.)
 
 How to set it, on HAOS:
 
