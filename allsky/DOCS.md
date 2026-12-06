@@ -1,7 +1,7 @@
 # Allsky (unofficial) — Home Assistant add-on
 
 This add-on runs the unmodified [AllskyTeam/allsky](https://github.com/AllskyTeam/allsky)
-software inside a Debian + systemd container, managed by Home Assistant
+software inside a Debian + s6-overlay container, managed by Home Assistant
 Supervisor. It is **not official, not affiliated with, and not endorsed by
 the Allsky Team** — see [Attribution & licensing](#attribution--licensing)
 below. It grew out of
@@ -10,22 +10,34 @@ where the approach was discussed with the Allsky maintainers.
 
 ## Architecture risk (please read)
 
-> **This add-on's core mechanism — systemd running as PID 1 inside a
-> Supervisor-managed container — has no known precedent among published
-> HA add-ons and is NOT confirmed working on real HAOS hardware.** It's
-> a deliberate design choice (see "What this does" below), checked
-> against HA's own documentation on `full_access`/`privileged`/AppArmor,
-> but the gap between "documented as theoretically possible" and
-> "actually boots on your Pi" hasn't been closed by real-hardware
-> testing. See [Protection Mode](#protection-mode-required) — required
-> and easy to miss — and [Known limitations](#known-limitations).
+> **This add-on's own code (the `systemctl` shim and the `allsky-ha-watchdog`
+> process-supervision loop, below) is new, custom, and NOT yet confirmed
+> working end-to-end on real hardware.** An earlier version of this
+> add-on ran real systemd as PID 1, on the theory that Allsky's own
+> `install.sh` — which creates and manages real systemd services for
+> `lighttpd`/`php-fpm`/`rsyslog`/its own capture process — would then
+> "just work" unmodified. **That was tried on real hardware and
+> confirmed broken**: the container crashed (exit code 255) within
+> about a second of every start, with zero log output, because HA
+> Supervisor never grants add-on containers real Docker `--privileged`
+> mode — checked directly against Supervisor's own source — which
+> systemd needs to manage cgroups as an init system. See
+> [Known limitations](#known-limitations) for what's still unverified
+> about the replacement approach below.
 
 ## What this does
 
-- Builds a container with systemd running as PID 1 (not the Supervisor's
-  usual `tini`/s6 init), because Allsky's own `install.sh` creates and
-  manages real `systemd` services (`lighttpd`, `php-fpm`, `rsyslog`, and
-  Allsky's own capture/periodic/server services) and assumes they work.
+- Builds a container using [s6-overlay](https://github.com/just-containers/s6-overlay)
+  (the standard init for HA add-ons) as PID 1, plus a custom `systemctl`
+  shim (`rootfs/usr/local/bin/systemctl`) and a background watchdog
+  (`rootfs/usr/local/bin/allsky-ha-watchdog.sh`) — because Allsky's own
+  `install.sh` creates and manages real systemd services (`lighttpd`,
+  `php-fpm`, `rsyslog`, and Allsky's own capture/periodic/server
+  services) and calls `systemctl` to control them, but there is no real
+  systemd in this container (see "Architecture risk" above). The shim
+  reads those same unit files itself and runs each service as a plain
+  supervised background process instead — see that script's own
+  comments for exactly what it does and doesn't support.
 - Clones a **pinned** Allsky release at image build time (see
   [Bumping the Allsky version](#bumping-the-allsky-version)).
 - On the container's **first boot only**, runs the real, upstream
@@ -64,21 +76,70 @@ the add-on requests. You must turn it off for this specific add-on:
 **Settings → Add-ons → Allsky (unofficial) → Info tab → toggle
 "Protection mode" off**, then (re)start the add-on.
 
-Skip this and the container will very likely fail to start at all (no
-cgroup access for systemd to use as PID 1), or start with no real camera
-access even if it does come up. If you're not comfortable running an
+Skip this and the add-on will very likely start with no real camera
+access at all, since `full_access`/the specific device passthrough it
+needs gets silently withheld. If you're not comfortable running an
 add-on without Protection Mode, this add-on's whole approach (unmodified
 Allsky, which itself expects broad system access) isn't a good fit —
 see [Architecture risk](#architecture-risk-please-read) above.
 
+## Host camera prerequisite (not something this add-on can do for you)
+
+**Before any of the device-passthrough below helps at all**, the Pi's CSI
+camera needs its device tree overlay enabled in `config.txt`, on the
+**boot partition of the host** — not inside this add-on's container, and
+not something any Supervisor add-on, capability, or `full_access` can
+reach or substitute for. Until that overlay loads, the **CSI camera
+pipeline's own** `/dev/video*`/`/dev/media*` nodes (the sensor driver —
+e.g. `imx708`/`imx219` — and its associated `unicam`/CFE nodes) simply
+don't exist on the host at all, so there's nothing for this add-on to
+pass through. (Other `/dev/video*` nodes can still exist without any
+camera attached — the SoC's own `bcm2835-codec`/`bcm2835-isp` drivers
+register theirs independently — so their mere presence doesn't mean a
+camera overlay is loaded.)
+
+How to set it, on HAOS:
+
+1. Check first whether `camera_auto_detect=1` is already set and
+   working for you — most official Pi cameras are found by that alone,
+   with no overlay line needed. **Only if that doesn't work**, add the
+   right manual overlay for your camera to `config.txt` on the boot
+   partition (Raspberry Pi's own camera docs list one per sensor, e.g.
+   `dtoverlay=imx708` for Camera Module 3, `dtoverlay=imx219` for
+   Camera Module 2) — and when you do, also **set
+   `camera_auto_detect=0`** in the same file. Per Raspberry Pi's own
+   docs, leaving auto-detection on alongside a manual overlay can stop
+   the camera initializing properly.
+2. The `CONFIG`-labelled USB drive does **not** support importing
+   `config.txt` itself — it's only useful here to drop an
+   `authorized_keys` file, to set up the **host's own SSH** (port
+   22222, key-based). Once that's in, edit `config.txt` on the boot
+   partition over that SSH connection — **not** the regular
+   "Terminal & SSH" add-on, which explicitly does not have access to
+   the host filesystem. If you'd rather not enable host SSH, editing
+   the boot partition's `config.txt` directly from another computer
+   (e.g. with the SD card/boot media removed) also works. Check
+   [Home Assistant's OS config docs](https://www.home-assistant.io/common-tasks/os/)
+   for the current, authoritative steps.
+3. Reboot the Pi (the whole device, not just this add-on) for the
+   overlay to take effect.
+4. **Be careful**: a bad `config.txt` edit can prevent a Pi 3/4 from
+   booting at all. Keep a way to recover (e.g. re-flash, or edit the SD
+   card's boot partition from another computer) before experimenting.
+
+This add-on cannot detect or fix a missing overlay for you — if
+`/dev/video*` isn't there on the host, first-run's camera detection will
+simply fail the same way it would on a bare Pi with no camera attached
+(see [How unattended install works](#how-unattended-install-works)).
+
 ## Device access
 
-The add-on requests `full_access: true` plus specific capabilities via
-`privileged:` (`SYS_ADMIN`, `SYS_RESOURCE`, `SYS_TIME`) and `apparmor:
-false` — only a `privileged` list and `apparmor` are HA's real mechanism
-for the capabilities/mount access systemd needs as PID 1; `full_access`
-alone is a hardware-access flag, not a capability grant. All of this
-requires Protection Mode off (above). Allsky needs direct access to
+The add-on requests `full_access: true` (for camera/device passthrough)
+plus a small `privileged:` capability list (`SYS_ADMIN`, `SYS_RESOURCE`,
+`SYS_TIME` — a conservative carry-over from an earlier systemd-based
+design, not yet re-verified as the minimal set this add-on actually
+needs) and `apparmor: false`. All of this requires Protection Mode off
+(above). Allsky needs direct access to
 whatever subset of the following the attached camera/sensors require,
 and this varies by hardware:
 
@@ -215,10 +276,18 @@ already-public package stay public.
 
 ## Known limitations
 
-- **Biggest one**: systemd-as-PID-1 under Supervisor (see
-  [Architecture risk](#architecture-risk-please-read)) has no known
-  precedent and hasn't been confirmed on real HAOS hardware — it may
-  simply fail to boot, independent of anything Allsky-specific.
+- **Biggest one**: the custom `systemctl` shim and `allsky-ha-watchdog`
+  process supervision (see [Architecture risk](#architecture-risk-please-read))
+  are new, untested-on-real-hardware code, replacing a systemd-as-PID-1
+  approach that *was* tried and confirmed broken. They cover
+  `ExecStart`/`ExecStartPre`/`User`/`Group`/`WorkingDirectory`/
+  `Environment`/`EnvironmentFile`/`PIDFile` from real unit files, which
+  is what install.sh's and Allsky's own units are expected to use — but
+  if some service Allsky creates needs something beyond that (socket
+  activation, `Type=notify` readiness, specific restart/backoff
+  behavior), it may not behave quite like it would under real systemd.
+  See `rootfs/usr/local/bin/systemctl`'s own comments for exactly what's
+  supported.
 - **A fresh install needs the add-on to be restarted once partway
   through.** Upstream `install.sh` only skips its end-of-install "a
   reboot is needed" step when upgrading from a recent prior version —
@@ -247,10 +316,6 @@ already-public package stay public.
   probe for on `amd64` anyway. If you're on `amd64` with a ZWO USB
   camera, that's unaffected: USB detection only needs `lsusb`
   (`usbutils`), which is installed on both architectures.
-- Running systemd as PID 1 inside a Supervisor-managed container is an
-  uncommon pattern for HA add-ons; if Supervisor changes how it manages
-  `full_access`/`init: false` containers in the future, this may need
-  revisiting.
 - `log_level` is currently a placeholder option — Allsky's own log
   verbosity is controlled by the normal Allsky WebUI settings.
 

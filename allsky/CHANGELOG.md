@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.2.0
+
+- Document that the two GHCR packages this workflow pushes to
+  (`allsky-ha-aarch64`, `allsky-ha-amd64`) are created **private** by
+  GHCR on their first push, and that there's no API/workflow way to
+  flip that — only a one-time, manual, repo-owner-only step in each
+  package's own Settings page does it (see `DOCS.md`). Without it,
+  Supervisor (no GHCR credentials) can't pull the image at all.
+- Document the Raspberry Pi CSI camera's host-level `config.txt`
+  device-tree-overlay prerequisite: it's below Supervisor/add-on level
+  entirely, so nothing in this add-on's own config — `full_access`,
+  `privileged`, device passthrough — can substitute for it or detect
+  it's missing beyond failing camera detection the same way a bare Pi
+  with no camera would. (Later scoped the "missing device" wording to
+  the CSI sensor/`unicam`/CFE nodes specifically, after a Codex review
+  noted `bcm2835-codec`/`bcm2835-isp` can register other `/dev/video*`
+  nodes independently of any camera overlay.)
+- **Replaced systemd-as-PID-1 with s6-overlay**, confirmed necessary on
+  real hardware: the container crashed (exit code 255, zero log output)
+  within about a second of every start. Checked against HA Supervisor's
+  own source: `full_access`/`privileged:` never translate to real
+  Docker `--privileged`, and Supervisor sets no cgroup namespace or
+  `/sys/fs/cgroup` mount for add-ons — systemd can't initialize as an
+  init system without that, and failed before it could even log why.
+  Replaced with:
+  - `s6-overlay` (v3.2.3.2, the standard init for HA add-ons) as PID 1.
+  - A new `systemctl` shim (`rootfs/usr/local/bin/systemctl`) that
+    reads the same unit files install.sh/Allsky write and runs each
+    service as a plain supervised background process — no cgroups, no
+    unit ordering, no socket activation; see its own comments for
+    exactly what it supports (`ExecStart`/`ExecStartPre`/`User`/
+    `Group`/`WorkingDirectory`/`Environment`/`EnvironmentFile`/
+    `PIDFile`, the last needed because `lighttpd`'s `Type=forking`
+    daemonizes itself and rewrites its own PID file).
+  - A new `allsky-ha-watchdog` background loop that restarts any
+    service marked "enabled" (via the shim) that isn't running — doing
+    the job systemd's `multi-user.target` + `Restart=` used to.
+  - `allsky-ha-persist-init.sh` and `allsky-ha-first-run.sh` are now
+    invoked as s6 oneshots instead of systemd units (`first-run` drops
+    from root to the `allsky` user itself via a new
+    `allsky-ha-first-run-wrapper.sh`, since s6 oneshots run as root by
+    default and install.sh expects a non-root user).
+  - `sudo hostnamectl`/`sudo timedatectl` calls, which needed systemd's
+    `dbus`, are gone: hostname falls back to plain `hostname` (already
+    handled before this change); timezone now uses the plain Debian
+    `/etc/localtime` symlink + `/etc/timezone` instead.
+  - Dropped the `systemd`/`systemd-sysv`/`dbus` packages and the unit-
+    graph-trimming step entirely; added `xz-utils`/`tzdata`.
+  This is a from-scratch rewrite of the add-on's whole init/service
+  layer and is **not yet confirmed working end-to-end on real
+  hardware** — see DOCS.md's "Architecture risk" and "Known
+  limitations".
+
 ## 0.1.0
 
 - Initial unofficial Home Assistant add-on: Debian + systemd container
@@ -48,6 +101,9 @@
   regardless of what `config.yaml` requests, and that systemd-as-PID-1
   under Supervisor has no known precedent and isn't confirmed to work
   on real hardware yet.
+
+  (This original `privileged`/`apparmor` grant and the systemd-as-PID-1
+  design it supported were replaced in 0.2.0 — see below.)
 - Handle `install.sh`'s `STATUS_NO_FINISH_REBOOT` exit: on a **fresh**
   install, upstream's `REBOOT_NEEDED` flag is never cleared (that only
   happens on an in-place upgrade from a recent prior version), so
@@ -62,9 +118,3 @@
   needed its own exception from the shim's normal "decline any dialog
   that mentions reboot" rule) — that run is what actually calls
   `install.sh`'s own `start_Allsky` and marks the install complete.
-- Document that the two GHCR packages this workflow pushes to
-  (`allsky-ha-aarch64`, `allsky-ha-amd64`) are created **private** by
-  GHCR on their first push, and that there's no API/workflow way to
-  flip that — only a one-time, manual, repo-owner-only step in each
-  package's own Settings page does it (see `DOCS.md`). Without it,
-  Supervisor (no GHCR credentials) can't pull the image at all.
