@@ -93,14 +93,17 @@ How to set it, on HAOS:
    `camera_auto_detect=0`** in the same file. Per Raspberry Pi's own
    docs, leaving auto-detection on alongside a manual overlay can stop
    the camera initializing properly.
-2. On HAOS, you reach `config.txt` either via the **`CONFIG`-labelled
-   USB drive** (a `config.txt`-equivalent entry is not among its
-   documented import types as of this writing — check
+2. The `CONFIG`-labelled USB drive does **not** support importing
+   `config.txt` itself — it's only useful here to drop an
+   `authorized_keys` file, to set up the **host's own SSH** (port
+   22222, key-based). Once that's in, edit `config.txt` on the boot
+   partition over that SSH connection — **not** the regular
+   "Terminal & SSH" add-on, which explicitly does not have access to
+   the host filesystem. If you'd rather not enable host SSH, editing
+   the boot partition's `config.txt` directly from another computer
+   (e.g. with the SD card/boot media removed) also works. Check
    [Home Assistant's OS config docs](https://www.home-assistant.io/common-tasks/os/)
-   for the current method), or via the **host's own SSH** (port 22222,
-   key-based, set up through that same `CONFIG` drive's
-   `authorized_keys`) — **not** the regular "Terminal & SSH" add-on,
-   which explicitly does not have access to the host filesystem.
+   for the current, authoritative steps.
 3. Reboot the Pi (the whole device, not just this add-on) for the
    overlay to take effect.
 4. **Be careful**: a bad `config.txt` edit can prevent a Pi 3/4 from
