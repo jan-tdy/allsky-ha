@@ -48,3 +48,17 @@
   regardless of what `config.yaml` requests, and that systemd-as-PID-1
   under Supervisor has no known precedent and isn't confirmed to work
   on real hardware yet.
+- Handle `install.sh`'s `STATUS_NO_FINISH_REBOOT` exit: on a **fresh**
+  install, upstream's `REBOOT_NEEDED` flag is never cleared (that only
+  happens on an in-place upgrade from a recent prior version), so
+  `install.sh` always exits 0 at that checkpoint — before it has
+  started Allsky's capture — saying a reboot is needed. first-run's
+  status-text backstop now also scans for this ("the Pi needs a
+  reboot") and treats it as "not finished," so the marker isn't written
+  and it retries on the next container start. On that retry,
+  `install.sh` itself shows a different, one-time "have you already
+  performed those steps?" dialog, which the whiptail shim now answers
+  "Yes" to (that dialog's text also happens to mention "reboot," so it
+  needed its own exception from the shim's normal "decline any dialog
+  that mentions reboot" rule) — that run is what actually calls
+  `install.sh`'s own `start_Allsky` and marks the install complete.

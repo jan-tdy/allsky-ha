@@ -109,11 +109,27 @@ install_rc="${PIPESTATUS[0]}"
 # run web-server setup, dependency installs, or the compile step. Exit
 # code alone can't tell these apart from a genuine full install, so also
 # scan this attempt's own output for its status text.
+#
+# STATUS_NO_FINISH_REBOOT ("but the Pi needs a reboot") is its own case,
+# and on a FRESH install it's the NORMAL path, not an edge case: upstream
+# only clears its REBOOT_NEEDED flag on an in-place upgrade from a recent
+# prior version (is_reboot_needed()), so a first-ever install always
+# reaches do_done() with REBOOT_NEEDED still "true" and exits 0 here
+# *before* install.sh ever starts Allsky's capture. Retrying (next
+# container start) is what actually finishes it: on that second run,
+# install.sh's handle_prior_installation() sees the saved
+# STATUS_NO_FINISH_REBOOT status and shows a different, one-time
+# "have you already performed those steps?" dialog, which the whiptail
+# shim now answers "Yes" to (see that script) — THAT run calls
+# install.sh's own start_Allsky and marks the install complete. So this
+# status must also be treated as "not finished yet" here, the same as
+# the other two.
 if [ "$install_rc" -eq 0 ] && grep -qiE \
-        'elected not to reboot|none selected|must reboot|desired locale not found' \
+        'elected not to reboot|none selected|must reboot|desired locale not found|the Pi needs a reboot' \
         "$RUN_LOG"; then
     echo "[allsky-ha] ERROR: install.sh exited 0 but its own output shows it stopped early"
-    echo "[allsky-ha] (declined reboot / cancelled menu), not finished. Treating as a failure."
+    echo "[allsky-ha] (declined reboot / cancelled menu / needs-reboot checkpoint), not finished."
+    echo "[allsky-ha] Treating as a failure so the next container start can finish it."
     install_rc=1
 fi
 rm -f "$RUN_LOG"
@@ -126,6 +142,9 @@ else
     echo "[allsky-ha] ERROR: install.sh did not complete (status ${rc})."
     echo "[allsky-ha] If no camera is attached/detected, this is expected: install.sh"
     echo "[allsky-ha] refuses to continue without one. Attach a camera and restart the add-on."
+    echo "[allsky-ha] If the log above instead shows 'the Pi needs a reboot', that's also"
+    echo "[allsky-ha] expected on a fresh install (see the comment above this check) — just"
+    echo "[allsky-ha] restart the add-on once more to let install.sh finish on its next run."
     echo "[allsky-ha] No marker file written, so this will retry on next container start."
     echo "[allsky-ha] You can also run it by hand: 'ha addons terminal allsky' or 'docker exec -it addon_local_allsky bash', then re-run as the allsky user:"
     echo "[allsky-ha]   su - allsky -c 'cd ${ALLSKY_HOME} && ALLSKY_HA_UNATTENDED=1 ./install.sh'"

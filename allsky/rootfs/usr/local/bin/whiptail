@@ -11,7 +11,14 @@
 #   - yesno / msgbox / infobox: always "Yes" / "OK" (exit 0), EXCEPT a
 #     yes/no dialog whose text mentions "reboot" gets "No" (exit 1) — we
 #     never want install.sh's final "reboot now?" prompt to reboot the
-#     whole add-on container.
+#     whole add-on container. The one exception to that exception: the
+#     "have you already performed those steps?" checklist dialog that
+#     install.sh shows on a LATER run after it previously exited with
+#     STATUS_NO_FINISH_REBOOT also mentions "reboot" (as one of the listed
+#     steps), but answering "No" there just leaves the installation
+#     parked forever — "Yes" there runs install.sh's own start_Allsky and
+#     marks the install complete, which is what we want (see
+#     allsky-ha-first-run.sh for why this dialog is reached at all).
 #   - inputbox / passwordbox: whiptail's own optional trailing <init> value
 #     (the text that would have been pre-filled in the box) is echoed back
 #     as the answer, since the installer itself chose that string. If none
@@ -68,6 +75,13 @@ case "$mode" in
     yesno)
         # texty_args: --yesno <text> <height> <width>
         text="${texty_args[1]:-}"
+        # install.sh's own re-run checklist ("have you already performed
+        # those steps?") after a prior STATUS_NO_FINISH_REBOOT exit — see
+        # the comment near the top of this file. Check this BEFORE the
+        # generic "reboot" check below, since its text also says "reboot".
+        if printf '%s' "$text" | grep -qi 'already performed those steps'; then
+            exit 0
+        fi
         if printf '%s' "$text" | grep -qi 'reboot'; then
             exit 1
         fi

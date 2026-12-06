@@ -148,7 +148,13 @@ container start.
 
 - yes/no and message dialogs: "Yes"/"OK" — **except** a yes/no dialog
   whose text mentions "reboot," which gets "No," so install.sh's final
-  `sudo reboot now` is never triggered inside the container.
+  `sudo reboot now` is never triggered inside the container. The one
+  exception to that exception: install.sh's own "have you already
+  performed those steps?" re-run checklist (shown on a later run, after
+  a prior run exited saying a reboot is needed) gets "Yes" — see
+  [Known limitations](#known-limitations) for why that reboot-needed
+  exit happens on every fresh install, and why it takes one extra add-on
+  restart to actually finish.
 - text-input dialogs: whatever default value `install.sh` itself offered
   (if any), else `allsky` (or whatever `hostname` option you set).
 - menu dialogs (e.g. camera selection): the **first listed option**,
@@ -196,6 +202,17 @@ same as on a real Pi — it is not tied to this add-on's image version.
   [Architecture risk](#architecture-risk-please-read)) has no known
   precedent and hasn't been confirmed on real HAOS hardware — it may
   simply fail to boot, independent of anything Allsky-specific.
+- **A fresh install needs the add-on to be restarted once partway
+  through.** Upstream `install.sh` only skips its end-of-install "a
+  reboot is needed" step when upgrading from a recent prior version —
+  on a first-ever install it always takes that path, and exits having
+  installed Allsky's dependencies/web server but **not yet started
+  Allsky's capture**. This add-on treats that as "not finished" and
+  retries on the next container start, where `install.sh` recognizes
+  the prior run and finishes the one remaining step (starting Allsky)
+  itself. So: install, start the add-on, and if the log
+  (`/var/log/allsky-ha-first-run.log`) says "the Pi needs a reboot,"
+  just restart the add-on once more.
 - Only tested conceptually against the Allsky CSI-camera (RPi `libcamera`)
   path; ZWO USB cameras should work once `/dev/bus/usb` is reachable (it
   is, under `full_access`), but weren't the primary target of this first
