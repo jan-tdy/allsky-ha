@@ -83,12 +83,16 @@ for this add-on to pass through.
 
 How to set it, on HAOS:
 
-1. Add the right line for your camera to `config.txt` on the boot
-   partition. Raspberry Pi's own camera docs list the overlay per sensor
-   (e.g. `dtoverlay=imx708` for Camera Module 3, `dtoverlay=imx219` for
-   Camera Module 2) — most official Pi cameras are also found by
-   `camera_auto_detect=1`, which some HAOS/Pi firmware defaults may
-   already set; check first before assuming you need to add an overlay.
+1. Check first whether `camera_auto_detect=1` is already set and
+   working for you — most official Pi cameras are found by that alone,
+   with no overlay line needed. **Only if that doesn't work**, add the
+   right manual overlay for your camera to `config.txt` on the boot
+   partition (Raspberry Pi's own camera docs list one per sensor, e.g.
+   `dtoverlay=imx708` for Camera Module 3, `dtoverlay=imx219` for
+   Camera Module 2) — and when you do, also **set
+   `camera_auto_detect=0`** in the same file. Per Raspberry Pi's own
+   docs, leaving auto-detection on alongside a manual overlay can stop
+   the camera initializing properly.
 2. On HAOS, you reach `config.txt` either via the **`CONFIG`-labelled
    USB drive** (a `config.txt`-equivalent entry is not among its
    documented import types as of this writing — check
