@@ -6,6 +6,16 @@ name: Build and publish add-on image
 # allsky/config.yaml's `version`. Bumping the Allsky release this add-on
 # tracks (see allsky/DOCS.md#bumping-the-allsky-version) and pushing to
 # main re-triggers this.
+#
+# IMPORTANT, one-time, manual, repo-owner-only step after the FIRST ever
+# push of each architecture's package: GHCR makes a brand new container
+# package private by default, and per GitHub's own docs there is no API
+# route to flip that — only the package's own Settings page (Danger
+# Zone -> Change visibility -> Public, with a typed confirmation) does
+# it, and only someone signed in as the account that owns it can do
+# that. A GITHUB_TOKEN-driven workflow step cannot do this for you.
+# Without it, Supervisor (which has no GHCR credentials) can't pull the
+# image at all. See allsky/DOCS.md#publishing-the-image-public-ghcr-packages.
 
 on:
   push:

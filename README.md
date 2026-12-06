@@ -23,6 +23,11 @@ separately MIT-licensed — see [`LICENSE`](LICENSE) and
 
 ## Install
 
+> If this is the very first time this repo's image was built: the GHCR
+> packages start out **private** and need a one-time, manual,
+> repo-owner step to make public before anyone can pull them — see
+> [`allsky/DOCS.md`](allsky/DOCS.md#publishing-the-image-public-ghcr-packages).
+
 1. In Home Assistant: **Settings → Add-ons → Add-on Store → ⋮ → Repositories**,
    add `https://github.com/jan-tdy/allsky-ha`.
 2. Install the **"Allsky (unofficial)"** add-on, set your options.

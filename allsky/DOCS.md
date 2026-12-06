@@ -196,6 +196,23 @@ Note this only changes what a **fresh install** clones. An already-running
 add-on upgrades Allsky itself through Allsky's own WebUI "Update" button,
 same as on a real Pi — it is not tied to this add-on's image version.
 
+### Publishing the image (public GHCR packages)
+
+**One-time, manual, repo-owner-only step.** The very first time
+`.github/workflows/build.yml` pushes each architecture's image, GHCR
+creates that container package as **private** by default — per GitHub's
+own docs, there is no API route to change that, only each package's own
+Settings page, and only the account that owns it can do it. Home
+Assistant Supervisor has no GHCR credentials configured, so it can only
+pull a **public** image. Until this is done, installs will fail to pull
+the image. For each of the two packages (`allsky-ha-aarch64`,
+`allsky-ha-amd64`), on `github.com/jan-tdy?tab=packages` (or the
+package's own page): **Package settings → Danger Zone → Change
+visibility → Public**, then type the package's name to confirm. This is
+a one-way change (GitHub does not let you make a package private again)
+and only needs doing once per package, ever — new versions pushed to an
+already-public package stay public.
+
 ## Known limitations
 
 - **Biggest one**: systemd-as-PID-1 under Supervisor (see

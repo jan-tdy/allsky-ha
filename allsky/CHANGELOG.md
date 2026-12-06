@@ -62,3 +62,9 @@
   needed its own exception from the shim's normal "decline any dialog
   that mentions reboot" rule) — that run is what actually calls
   `install.sh`'s own `start_Allsky` and marks the install complete.
+- Document that the two GHCR packages this workflow pushes to
+  (`allsky-ha-aarch64`, `allsky-ha-amd64`) are created **private** by
+  GHCR on their first push, and that there's no API/workflow way to
+  flip that — only a one-time, manual, repo-owner-only step in each
+  package's own Settings page does it (see `DOCS.md`). Without it,
+  Supervisor (no GHCR credentials) can't pull the image at all.
