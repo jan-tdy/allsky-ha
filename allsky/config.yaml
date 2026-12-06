@@ -36,6 +36,6 @@ schema:
   hostname: "str"
   locale: "str"
   timezone: "str?"
-  camera_type: "list(RPi|ZWO|QHY)"
+  camera_type: "list(RPi|ZWO)"
   log_level: "list(debug|info|warning|error)"
 image: "ghcr.io/jan-tdy/allsky-ha-{arch}"

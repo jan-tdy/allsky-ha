@@ -34,7 +34,7 @@ where the approach was discussed with the Allsky maintainers.
 | `hostname` | `allsky` | Container hostname, and the default answer for install.sh's hostname prompt. |
 | `locale` | `en_US.UTF-8` | Locale generated and exported before install. |
 | `timezone` | *(empty)* | IANA timezone (e.g. `Europe/Madrid`); left alone if empty. |
-| `camera_type` | `RPi` | One of `RPi`, `ZWO`, `QHY`. Used as a hint for the first-run camera-selection dialog (see limitation below) — not a guarantee. |
+| `camera_type` | `RPi` | One of `RPi`, `ZWO` — the only two the pinned installer's own camera detection probes for (see [Known limitations](#known-limitations)). Used as a hint for the first-run camera-selection dialog — not a guarantee. |
 | `log_level` | `info` | Reserved for future use; not yet wired into Allsky's own logging. |
 
 Changing these after the first boot has no effect on an already-installed
@@ -159,9 +159,12 @@ same as on a real Pi — it is not tied to this add-on's image version.
 ## Known limitations
 
 - Only tested conceptually against the Allsky CSI-camera (RPi `libcamera`)
-  path; ZWO/QHY USB cameras should work once `/dev/bus/usb` is reachable
-  (it is, under `full_access`), but weren't the primary target of this
-  first version.
+  path; ZWO USB cameras should work once `/dev/bus/usb` is reachable (it
+  is, under `full_access`), but weren't the primary target of this first
+  version. **QHY is not an option**: the pinned Allsky release's own
+  camera-detection code only probes for Raspberry Pi cameras and ZWO USB
+  devices — a QHY camera can't complete first-run regardless of device
+  passthrough, because install.sh never looks for one.
 - `amd64` images exist for completeness/non-Pi HA hosts, but `install.sh`
   is itself Pi-oriented in places (e.g. `vcgencmd`, `rpi.gpio` handling) —
   expect some Pi-specific Allsky features to be unavailable off real Pi
@@ -169,8 +172,8 @@ same as on a real Pi — it is not tied to this add-on's image version.
 - The Raspberry Pi CSI camera probe tools (`rpicam-apps-lite`, from
   Raspberry Pi's own apt repository, `archive.raspberrypi.com/debian`)
   are only installed on the `aarch64` image — there's no CSI camera to
-  probe for on `amd64` anyway. If you're on `amd64` with a USB camera
-  (ZWO/QHY), that's unaffected: USB detection only needs `lsusb`
+  probe for on `amd64` anyway. If you're on `amd64` with a ZWO USB
+  camera, that's unaffected: USB detection only needs `lsusb`
   (`usbutils`), which is installed on both architectures.
 - Running systemd as PID 1 inside a Supervisor-managed container is an
   uncommon pattern for HA add-ons; if Supervisor changes how it manages

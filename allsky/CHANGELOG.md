@@ -22,3 +22,13 @@
   against `install.sh`'s own synchronous `systemctl start lighttpd`
   call, since that start was ordered to wait for a oneshot that was in
   turn waiting on it.
+- Have the whiptail shim prefer the configured locale (and its language
+  prefix) in menu dialogs, not just `camera_type`: the locale picker is
+  also a `--menu`, and picking the wrong one made `install.sh` treat it
+  as a locale change, ask to reboot, get "No" from the same shim, and
+  exit 0 without finishing — which first-run previously mistook for a
+  complete install. first-run now also scans its own log for that
+  "declined/cancelled" status text as a backstop, regardless of exit code.
+- Remove `QHY` from the `camera_type` option: the pinned Allsky release's
+  camera detection only probes for Raspberry Pi and ZWO USB cameras, so
+  QHY could never actually complete first-run.

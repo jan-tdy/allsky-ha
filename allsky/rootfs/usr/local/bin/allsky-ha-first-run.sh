@@ -78,17 +78,43 @@ cd "${ALLSKY_HOME}" || { echo "[allsky-ha] ERROR: ${ALLSKY_HOME} not found."; ex
 
 export ALLSKY_HA_UNATTENDED=1
 export ALLSKY_HA_DEFAULT_INPUT="${ALLSKY_HA_HOSTNAME}"
-export ALLSKY_HA_MENU_PREFERENCE="${ALLSKY_HA_CAMERA_TYPE}"
+# Tried in order against each menu's tags (locale codes, camera types,
+# ...), first match wins; a menu whose tags match none of these falls
+# back to its first-listed option (see the "whiptail" shim). Locale
+# variants are listed first: install.sh's locale-selection dialog is
+# also a --menu, and if the shim picked a locale other than the one
+# already exported below, install.sh treats that as a locale change,
+# asks to reboot, gets "No" from this same shim (containers shouldn't
+# self-reboot) — and then EXITS 0 without finishing the rest of the
+# install. Matching the locale menu correctly avoids that path entirely.
+export ALLSKY_HA_MENU_PREFERENCE="${ALLSKY_HA_LOCALE},${ALLSKY_HA_LOCALE%%.*},${ALLSKY_HA_CAMERA_TYPE}"
 export PATH="/usr/local/bin:${PATH}"
 export DEBIAN_FRONTEND=noninteractive
 
 echo "[allsky-ha] Launching upstream install.sh (unattended via whiptail shim)."
-if ./install.sh; then
+install_rc=0
+./install.sh || install_rc=$?
+
+# install.sh can exit 0 ("success") while having actually stopped early —
+# e.g. STATUS_NO_REBOOT when it declines its own locale-change reboot
+# prompt, or STATUS_NOT_CONTINUE if a menu got cancelled — without having
+# run web-server setup, dependency installs, or the compile step. Exit
+# code alone can't tell these apart from a genuine full install, so also
+# scan the log it just wrote for its own status text.
+if [ "$install_rc" -eq 0 ] && grep -qiE \
+        'elected not to reboot|none selected|must reboot|desired locale not found' \
+        "$LOG"; then
+    echo "[allsky-ha] ERROR: install.sh exited 0 but its own log shows it stopped early"
+    echo "[allsky-ha] (declined reboot / cancelled menu), not finished. Treating as a failure."
+    install_rc=1
+fi
+
+if [ "$install_rc" -eq 0 ]; then
     echo "[allsky-ha] install.sh finished successfully."
     date > "$MARKER"
 else
-    rc=$?
-    echo "[allsky-ha] ERROR: install.sh exited with status ${rc}."
+    rc="$install_rc"
+    echo "[allsky-ha] ERROR: install.sh did not complete (status ${rc})."
     echo "[allsky-ha] If no camera is attached/detected, this is expected: install.sh"
     echo "[allsky-ha] refuses to continue without one. Attach a camera and restart the add-on."
     echo "[allsky-ha] No marker file written, so this will retry on next container start."
