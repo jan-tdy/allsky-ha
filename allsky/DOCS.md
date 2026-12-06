@@ -71,6 +71,43 @@ add-on without Protection Mode, this add-on's whole approach (unmodified
 Allsky, which itself expects broad system access) isn't a good fit —
 see [Architecture risk](#architecture-risk-please-read) above.
 
+## Host camera prerequisite (not something this add-on can do for you)
+
+**Before any of the device-passthrough below helps at all**, the Pi's CSI
+camera needs its device tree overlay enabled in `config.txt`, on the
+**boot partition of the host** — not inside this add-on's container, and
+not something any Supervisor add-on, capability, or `full_access` can
+reach or substitute for. Until that overlay loads, `/dev/video*` and
+`/dev/media*` simply don't exist on the host at all, so there's nothing
+for this add-on to pass through.
+
+How to set it, on HAOS:
+
+1. Add the right line for your camera to `config.txt` on the boot
+   partition. Raspberry Pi's own camera docs list the overlay per sensor
+   (e.g. `dtoverlay=imx708` for Camera Module 3, `dtoverlay=imx219` for
+   Camera Module 2) — most official Pi cameras are also found by
+   `camera_auto_detect=1`, which some HAOS/Pi firmware defaults may
+   already set; check first before assuming you need to add an overlay.
+2. On HAOS, you reach `config.txt` either via the **`CONFIG`-labelled
+   USB drive** (a `config.txt`-equivalent entry is not among its
+   documented import types as of this writing — check
+   [Home Assistant's OS config docs](https://www.home-assistant.io/common-tasks/os/)
+   for the current method), or via the **host's own SSH** (port 22222,
+   key-based, set up through that same `CONFIG` drive's
+   `authorized_keys`) — **not** the regular "Terminal & SSH" add-on,
+   which explicitly does not have access to the host filesystem.
+3. Reboot the Pi (the whole device, not just this add-on) for the
+   overlay to take effect.
+4. **Be careful**: a bad `config.txt` edit can prevent a Pi 3/4 from
+   booting at all. Keep a way to recover (e.g. re-flash, or edit the SD
+   card's boot partition from another computer) before experimenting.
+
+This add-on cannot detect or fix a missing overlay for you — if
+`/dev/video*` isn't there on the host, first-run's camera detection will
+simply fail the same way it would on a bare Pi with no camera attached
+(see [How unattended install works](#how-unattended-install-works)).
+
 ## Device access
 
 The add-on requests `full_access: true` plus specific capabilities via

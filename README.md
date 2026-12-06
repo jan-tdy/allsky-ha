@@ -21,6 +21,11 @@ separately MIT-licensed — see [`LICENSE`](LICENSE) and
 > See [Architecture risk](allsky/DOCS.md#architecture-risk-please-read)
 > before installing.
 
+> ⚠️ A Raspberry Pi CSI camera also needs its device tree overlay
+> enabled in the **host's** `config.txt` first — this is below
+> Supervisor/add-on level and this add-on can't do it for you. See
+> [Host camera prerequisite](allsky/DOCS.md#host-camera-prerequisite-not-something-this-add-on-can-do-for-you).
+
 ## Install
 
 > If this is the very first time this repo's image was built: the GHCR

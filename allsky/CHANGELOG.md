@@ -68,3 +68,10 @@
   flip that — only a one-time, manual, repo-owner-only step in each
   package's own Settings page does it (see `DOCS.md`). Without it,
   Supervisor (no GHCR credentials) can't pull the image at all.
+- Document the Raspberry Pi CSI camera's host-level `config.txt`
+  device-tree-overlay prerequisite: it's below Supervisor/add-on level
+  entirely (no `/dev/video*`/`/dev/media*` exist on the host at all
+  until it's enabled), so nothing in this add-on's own config —
+  `full_access`, `privileged`, device passthrough — can substitute for
+  it or detect it's missing beyond failing camera detection the same
+  way a bare Pi with no camera would.
