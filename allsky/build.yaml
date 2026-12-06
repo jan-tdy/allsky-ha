@@ -1,0 +1,16 @@
+---
+build_from:
+  aarch64: "debian:bookworm-slim"
+  amd64: "debian:bookworm-slim"
+args:
+  # Pin which upstream AllskyTeam/allsky git ref gets cloned into the image.
+  # Bump this (and config.yaml's "version") to track a newer Allsky release,
+  # then push to main (or run the workflow manually) — .github/workflows/build.yml
+  # triggers on pushes to main under allsky/**, not on tags, and rebuilds
+  # and republishes the image for both architectures.
+  ALLSKY_VERSION: "v2026.10.01_01"
+labels:
+  org.opencontainers.image.title: "Allsky (unofficial)"
+  org.opencontainers.image.description: "Unofficial Home Assistant add-on for AllskyTeam/allsky"
+  org.opencontainers.image.source: "https://github.com/jan-tdy/allsky-ha"
+  org.opencontainers.image.licenses: "MIT"

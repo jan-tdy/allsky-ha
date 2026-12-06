@@ -1,0 +1,22 @@
+configuration:
+  hostname:
+    name: Hostname
+    description: >-
+      Container hostname, used as the default answer to install.sh's
+      hostname prompt during the one-time first-run install.
+  locale:
+    name: Locale
+    description: Locale to generate and use (e.g. en_US.UTF-8, sk_SK.UTF-8).
+  timezone:
+    name: Timezone
+    description: IANA timezone (e.g. Europe/Madrid). Leave empty to skip.
+  camera_type:
+    name: Camera type
+    description: >-
+      Hint used to pick the closest matching option in the first-run
+      camera-selection dialog. Not a guarantee — see DOCS.md.
+  log_level:
+    name: Log level
+    description: Reserved for future use.
+network:
+  80/tcp: Allsky WebUI (lighttpd), alternative to Ingress

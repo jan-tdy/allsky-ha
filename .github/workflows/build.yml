@@ -1,0 +1,79 @@
+name: Build and publish add-on image
+
+# Builds allsky/Dockerfile for both architectures and pushes to GHCR as
+# ghcr.io/<owner>/allsky-ha-<arch>:<version> + :latest, where <arch> and
+# the base image match allsky/build.yaml, and <version> matches
+# allsky/config.yaml's `version`. Bumping the Allsky release this add-on
+# tracks (see allsky/DOCS.md#bumping-the-allsky-version) and pushing to
+# main re-triggers this.
+#
+# IMPORTANT, one-time, manual, repo-owner-only step after the FIRST ever
+# push of each architecture's package: GHCR makes a brand new container
+# package private by default, and per GitHub's own docs there is no API
+# route to flip that — only the package's own Settings page (Danger
+# Zone -> Change visibility -> Public, with a typed confirmation) does
+# it, and only someone signed in as the account that owns it can do
+# that. A GITHUB_TOKEN-driven workflow step cannot do this for you.
+# Without it, Supervisor (which has no GHCR credentials) can't pull the
+# image at all. See allsky/DOCS.md#publishing-the-image-public-ghcr-packages.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "allsky/**"
+      - ".github/workflows/build.yml"
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            platform: linux/arm64
+            base_image: "debian:bookworm-slim"
+          - arch: amd64
+            platform: linux/amd64
+            base_image: "debian:bookworm-slim"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read add-on version
+        id: meta
+        run: |
+          version="$(sed -n 's/^version: *"\(.*\)"/\1/p' allsky/config.yaml | head -n1)"
+          allsky_version="$(sed -n 's/^\s*ALLSKY_VERSION: *"\(.*\)"/\1/p' allsky/build.yaml | head -n1)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "allsky_version=${allsky_version}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ${{ matrix.arch }}
+        uses: docker/build-push-action@v5
+        with:
+          context: ./allsky
+          platforms: ${{ matrix.platform }}
+          push: true
+          build-args: |
+            BUILD_FROM=${{ matrix.base_image }}
+            ALLSKY_VERSION=${{ steps.meta.outputs.allsky_version }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/allsky-ha-${{ matrix.arch }}:${{ steps.meta.outputs.version }}
+            ghcr.io/${{ github.repository_owner }}/allsky-ha-${{ matrix.arch }}:latest

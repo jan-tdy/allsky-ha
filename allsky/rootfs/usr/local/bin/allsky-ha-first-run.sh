@@ -1,0 +1,153 @@
+#!/bin/bash
+# Runs once, on the container's first boot, as the "allsky" user, via the
+# allsky-ha-first-run.service systemd oneshot unit. It drives the real,
+# unmodified upstream install.sh non-interactively (see the "whiptail"
+# shim in this same directory for how that works) so that normal Allsky
+# upgrades (through the Allsky WebUI's own "Update" button, which uses
+# install.sh --update) keep working afterwards, per the design discussed
+# in https://github.com/AllskyTeam/allsky/discussions/5717.
+#
+# Deliberately does NOT pass --skip/--skip2: in the pinned install.sh,
+# those make install_webserver_et_al() and install_dependencies_etc()
+# return before installing lighttpd/php-fpm/the compile toolchain — they
+# exist for re-running on a machine that already has Allsky's packages,
+# which a fresh container never does. Running the plain installer means
+# it does its own apt-get installs and `make -C src`, same as on a Pi.
+#
+# install.sh also hard-exits if it detects no camera at all, so this
+# add-on genuinely needs a camera attached and visible in the container
+# before first-run can succeed — see DOCS.md.
+set -uo pipefail
+
+# Defensive default: systemd's per-unit environment isn't guaranteed to
+# inherit the image's `ENV ALLSKY_HOME=...` just because PID 1 had it, so
+# allsky-ha-first-run.service also sets this explicitly via `Environment=`.
+ALLSKY_HOME="${ALLSKY_HOME:-/home/allsky/allsky}"
+
+# The marker MUST live inside ${ALLSKY_HOME}, not ${HOME}: ${HOME}
+# (/home/allsky) is in the container's disposable writable layer, while
+# ${ALLSKY_HOME} is a symlink into /data/allsky (see
+# allsky-ha-persist-init.sh), which survives an add-on image update. A
+# marker outside the persisted tree would "forget" that install already
+# ran on every image update, and re-running install.sh against an
+# existing install can overwrite already-configured settings — the
+# whiptail shim auto-answers its "already installed, continue?" prompt
+# with "Yes".
+MARKER="${ALLSKY_HOME}/.ha-install-complete"
+LOG="/var/log/allsky-ha-first-run.log"
+
+exec > >(tee -a "$LOG") 2>&1
+
+if [ -f "$MARKER" ]; then
+    echo "[allsky-ha] Allsky already installed (marker ${MARKER} present); skipping first-run install."
+    exit 0
+fi
+
+source /usr/local/bin/allsky-ha-options.sh
+
+echo "[allsky-ha] Starting unattended first-run install."
+echo "[allsky-ha] hostname=${ALLSKY_HA_HOSTNAME} locale=${ALLSKY_HA_LOCALE} camera_type=${ALLSKY_HA_CAMERA_TYPE} timezone=${ALLSKY_HA_TIMEZONE:-<unset>}"
+
+# --- hostname -------------------------------------------------------------
+if command -v hostnamectl >/dev/null 2>&1; then
+    sudo hostnamectl set-hostname "${ALLSKY_HA_HOSTNAME}" || \
+        echo "[allsky-ha] WARN: hostnamectl failed, continuing with container's default hostname."
+else
+    sudo hostname "${ALLSKY_HA_HOSTNAME}" || true
+fi
+
+# --- locale ----------------------------------------------------------------
+if ! locale -a 2>/dev/null | grep -qi "^$(echo "${ALLSKY_HA_LOCALE}" | tr -d '-' | sed 's/UTF8/UTF-8/')$"; then
+    echo "[allsky-ha] Generating locale ${ALLSKY_HA_LOCALE}."
+    echo "${ALLSKY_HA_LOCALE} UTF-8" | sudo tee -a /etc/locale.gen >/dev/null
+    sudo locale-gen "${ALLSKY_HA_LOCALE}" || \
+        echo "[allsky-ha] WARN: locale-gen failed for ${ALLSKY_HA_LOCALE}, continuing anyway."
+fi
+export LANG="${ALLSKY_HA_LOCALE}"
+export LANGUAGE="${ALLSKY_HA_LOCALE%%.*}:en"
+export LC_ALL="${ALLSKY_HA_LOCALE}"
+
+# --- timezone ----------------------------------------------------------------
+if [ -n "${ALLSKY_HA_TIMEZONE}" ] && command -v timedatectl >/dev/null 2>&1; then
+    sudo timedatectl set-timezone "${ALLSKY_HA_TIMEZONE}" || \
+        echo "[allsky-ha] WARN: could not set timezone to ${ALLSKY_HA_TIMEZONE}."
+fi
+
+# --- run the unmodified upstream installer, unattended ---------------------
+cd "${ALLSKY_HOME}" || { echo "[allsky-ha] ERROR: ${ALLSKY_HOME} not found."; exit 1; }
+
+export ALLSKY_HA_UNATTENDED=1
+export ALLSKY_HA_DEFAULT_INPUT="${ALLSKY_HA_HOSTNAME}"
+# Tried in order against each menu's tags (locale codes, camera types,
+# ...), first match wins; a menu whose tags match none of these falls
+# back to its first-listed option (see the "whiptail" shim). Locale
+# variants are listed first: install.sh's locale-selection dialog is
+# also a --menu, and if the shim picked a locale other than the one
+# already exported below, install.sh treats that as a locale change,
+# asks to reboot, gets "No" from this same shim (containers shouldn't
+# self-reboot) — and then EXITS 0 without finishing the rest of the
+# install. Matching the locale menu correctly avoids that path entirely.
+export ALLSKY_HA_MENU_PREFERENCE="${ALLSKY_HA_LOCALE},${ALLSKY_HA_LOCALE%%.*},${ALLSKY_HA_CAMERA_TYPE}"
+export PATH="/usr/local/bin:${PATH}"
+export DEBIAN_FRONTEND=noninteractive
+
+echo "[allsky-ha] Launching upstream install.sh (unattended via whiptail shim)."
+install_rc=0
+# install.sh's own output also goes into this attempt-only file (as well
+# as $LOG, via the script-wide `exec` redirection above), so the status
+# scan right below can look at just THIS run — $LOG accumulates across
+# every container start and is never truncated, so scanning it directly
+# would let a stale failure from an earlier boot fail a later, genuinely
+# successful run.
+RUN_LOG="$(mktemp /tmp/allsky-ha-install-run.XXXXXX)"
+./install.sh 2>&1 | tee -a "$RUN_LOG"
+install_rc="${PIPESTATUS[0]}"
+
+# install.sh can exit 0 ("success") while having actually stopped early —
+# e.g. STATUS_NO_REBOOT when it declines its own locale-change reboot
+# prompt, or STATUS_NOT_CONTINUE if a menu got cancelled — without having
+# run web-server setup, dependency installs, or the compile step. Exit
+# code alone can't tell these apart from a genuine full install, so also
+# scan this attempt's own output for its status text.
+#
+# STATUS_NO_FINISH_REBOOT ("but the Pi needs a reboot") is its own case,
+# and on a FRESH install it's the NORMAL path, not an edge case: upstream
+# only clears its REBOOT_NEEDED flag on an in-place upgrade from a recent
+# prior version (is_reboot_needed()), so a first-ever install always
+# reaches do_done() with REBOOT_NEEDED still "true" and exits 0 here
+# *before* install.sh ever starts Allsky's capture. Retrying (next
+# container start) is what actually finishes it: on that second run,
+# install.sh's handle_prior_installation() sees the saved
+# STATUS_NO_FINISH_REBOOT status and shows a different, one-time
+# "have you already performed those steps?" dialog, which the whiptail
+# shim now answers "Yes" to (see that script) — THAT run calls
+# install.sh's own start_Allsky and marks the install complete. So this
+# status must also be treated as "not finished yet" here, the same as
+# the other two.
+if [ "$install_rc" -eq 0 ] && grep -qiE \
+        'elected not to reboot|none selected|must reboot|desired locale not found|the Pi needs a reboot' \
+        "$RUN_LOG"; then
+    echo "[allsky-ha] ERROR: install.sh exited 0 but its own output shows it stopped early"
+    echo "[allsky-ha] (declined reboot / cancelled menu / needs-reboot checkpoint), not finished."
+    echo "[allsky-ha] Treating as a failure so the next container start can finish it."
+    install_rc=1
+fi
+rm -f "$RUN_LOG"
+
+if [ "$install_rc" -eq 0 ]; then
+    echo "[allsky-ha] install.sh finished successfully."
+    date > "$MARKER"
+else
+    rc="$install_rc"
+    echo "[allsky-ha] ERROR: install.sh did not complete (status ${rc})."
+    echo "[allsky-ha] If no camera is attached/detected, this is expected: install.sh"
+    echo "[allsky-ha] refuses to continue without one. Attach a camera and restart the add-on."
+    echo "[allsky-ha] If the log above instead shows 'the Pi needs a reboot', that's also"
+    echo "[allsky-ha] expected on a fresh install (see the comment above this check) — just"
+    echo "[allsky-ha] restart the add-on once more to let install.sh finish on its next run."
+    echo "[allsky-ha] No marker file written, so this will retry on next container start."
+    echo "[allsky-ha] You can also run it by hand: 'ha addons terminal allsky' or 'docker exec -it addon_local_allsky bash', then re-run as the allsky user:"
+    echo "[allsky-ha]   su - allsky -c 'cd ${ALLSKY_HOME} && ALLSKY_HA_UNATTENDED=1 ./install.sh'"
+    echo "[allsky-ha] or drop ALLSKY_HA_UNATTENDED to get the real interactive whiptail dialogs over a TTY instead."
+    exit "$rc"
+fi

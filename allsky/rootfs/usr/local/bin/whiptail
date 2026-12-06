@@ -1,0 +1,132 @@
+#!/bin/bash
+# Unattended replacement for /usr/bin/whiptail, used only while
+# ALLSKY_HA_UNATTENDED=1 (set by allsky-ha-first-run.sh around the call to
+# upstream install.sh). It sits in /usr/local/bin, which comes before
+# /usr/bin on Debian's default PATH, so it shadows the real whiptail during
+# first-run setup.
+#
+# install.sh runs on a container with no TTY and nobody to click through
+# the locale/camera/hostname wizard, so this answers every dialog
+# automatically instead of blocking forever:
+#   - yesno / msgbox / infobox: always "Yes" / "OK" (exit 0), EXCEPT a
+#     yes/no dialog whose text mentions "reboot" gets "No" (exit 1) — we
+#     never want install.sh's final "reboot now?" prompt to reboot the
+#     whole add-on container. The one exception to that exception: the
+#     "have you already performed those steps?" checklist dialog that
+#     install.sh shows on a LATER run after it previously exited with
+#     STATUS_NO_FINISH_REBOOT also mentions "reboot" (as one of the listed
+#     steps), but answering "No" there just leaves the installation
+#     parked forever — "Yes" there runs install.sh's own start_Allsky and
+#     marks the install complete, which is what we want (see
+#     allsky-ha-first-run.sh for why this dialog is reached at all).
+#   - inputbox / passwordbox: whiptail's own optional trailing <init> value
+#     (the text that would have been pre-filled in the box) is echoed back
+#     as the answer, since the installer itself chose that string. If none
+#     was given, ALLSKY_HA_DEFAULT_INPUT (or "allsky") is used instead.
+#   - menu: the FIRST tag listed is selected. This is a deliberate, simple,
+#     documented default (see DOCS.md) rather than a guess at install.sh's
+#     menu semantics for a given Allsky version — review/adjust the result
+#     afterwards in the Allsky WebUI if the first option isn't what you
+#     want (e.g. camera model).
+#
+# If this script is invoked while ALLSKY_HA_UNATTENDED is not "1", it execs
+# the real whiptail instead, so normal interactive use (e.g. a manual
+# `docker exec -it ... whiptail ...`) is unaffected.
+
+set -u
+
+REAL_WHIPTAIL="/usr/bin/whiptail"
+
+if [ "${ALLSKY_HA_UNATTENDED:-0}" != "1" ]; then
+    exec "${REAL_WHIPTAIL}" "$@"
+fi
+
+mode=""
+texty_args=()
+i=0
+args=("$@")
+count=${#args[@]}
+
+while [ $i -lt $count ]; do
+    arg="${args[$i]}"
+    case "$arg" in
+        --yesno|--msgbox|--infobox|--inputbox|--passwordbox|--menu|--textbox|--gauge)
+            mode="${arg#--}"
+            texty_args=("${args[@]:$i}")
+            break
+            ;;
+        --title|--backtitle|--default-item|--ok-button|--cancel-button|--yes-button|--no-button)
+            # These flags take one value argument; skip flag + value.
+            i=$((i + 2))
+            continue
+            ;;
+        --nocancel|--clear|--fb|--topleft|--scrolltext|--notags|--noitem)
+            i=$((i + 1))
+            continue
+            ;;
+        *)
+            i=$((i + 1))
+            continue
+            ;;
+    esac
+done
+
+case "$mode" in
+    yesno)
+        # texty_args: --yesno <text> <height> <width>
+        text="${texty_args[1]:-}"
+        # install.sh's own re-run checklist ("have you already performed
+        # those steps?") after a prior STATUS_NO_FINISH_REBOOT exit — see
+        # the comment near the top of this file. Check this BEFORE the
+        # generic "reboot" check below, since its text also says "reboot".
+        if printf '%s' "$text" | grep -qi 'already performed those steps'; then
+            exit 0
+        fi
+        if printf '%s' "$text" | grep -qi 'reboot'; then
+            exit 1
+        fi
+        exit 0
+        ;;
+    msgbox|infobox|textbox|gauge)
+        exit 0
+        ;;
+    inputbox|passwordbox)
+        # texty_args: --inputbox <text> <height> <width> [<init>]
+        init="${texty_args[4]:-}"
+        if [ -n "$init" ]; then
+            echo "$init" >&2
+        else
+            echo "${ALLSKY_HA_DEFAULT_INPUT:-allsky}" >&2
+        fi
+        exit 0
+        ;;
+    menu)
+        # texty_args: --menu <text> <height> <width> <menu-height> <tag1> <item1> [<tag2> <item2> ...]
+        tags=()
+        idx=5
+        while [ -n "${texty_args[$idx]:-}" ]; do
+            tags+=("${texty_args[$idx]}")
+            idx=$((idx + 2))
+        done
+
+        chosen=""
+        if [ -n "${ALLSKY_HA_MENU_PREFERENCE:-}" ]; then
+            IFS=',' read -ra prefs <<< "${ALLSKY_HA_MENU_PREFERENCE}"
+            for pref in "${prefs[@]}"; do
+                for tag in "${tags[@]}"; do
+                    if printf '%s' "$tag" | grep -qi -- "$pref"; then
+                        chosen="$tag"
+                        break 2
+                    fi
+                done
+            done
+        fi
+        [ -z "$chosen" ] && chosen="${tags[0]:-}"
+        echo "$chosen" >&2
+        exit 0
+        ;;
+    *)
+        # Unknown dialog type: answer "OK" and hope for the best.
+        exit 0
+        ;;
+esac

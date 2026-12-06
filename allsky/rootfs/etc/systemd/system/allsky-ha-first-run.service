@@ -1,0 +1,31 @@
+[Unit]
+Description=Allsky HA add-on: unattended first-run install
+Documentation=https://github.com/jan-tdy/allsky-ha
+After=network-online.target
+Wants=network-online.target
+# Deliberately no Before=lighttpd.service: install.sh itself runs
+# `sudo systemctl start lighttpd` synchronously from inside this oneshot's
+# ExecStart. A plain `systemctl start` blocks waiting for the target unit
+# to become active; an explicit Before= here would in turn make systemd
+# withhold starting lighttpd.service until THIS unit reaches "active" —
+# which never happens until install.sh's own blocking `systemctl start
+# lighttpd` call returns. That's a deadlock, only broken by
+# TimeoutStartSec killing this unit.
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=allsky
+Group=allsky
+WorkingDirectory=/home/allsky/allsky
+Environment=ALLSKY_HOME=/home/allsky/allsky
+ExecStart=/usr/local/bin/allsky-ha-first-run.sh
+# install.sh itself estimates full setup can take "up to an hour" on
+# slower/lower-end supported Pi hardware with cold package caches; this
+# leaves real margin above that rather than cutting it close.
+TimeoutStartSec=7200
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
