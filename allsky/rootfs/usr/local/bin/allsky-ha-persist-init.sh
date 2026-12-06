@@ -24,8 +24,14 @@ mkdir -p /data
 if [ ! -e "$DATA_DIR" ]; then
     echo "[allsky-ha] First start: seeding persistent Allsky tree at ${DATA_DIR}."
     cp -a "$IMAGE_SEED" "$DATA_DIR"
+    # Only chown recursively right after seeding. Doing this on every boot
+    # would walk the entire capture archive (images, timelapses, keograms
+    # accumulated over months) each time, which can be slow enough to blow
+    # past this unit's own start timeout for no benefit — install.sh and
+    # Allsky itself already run as the allsky user, so files they create
+    # later are already correctly owned.
+    chown -R allsky:allsky "$DATA_DIR"
 fi
-chown -R allsky:allsky "$DATA_DIR"
 
 if [ -L "$LIVE_DIR" ]; then
     if [ "$(readlink "$LIVE_DIR")" != "$DATA_DIR" ]; then

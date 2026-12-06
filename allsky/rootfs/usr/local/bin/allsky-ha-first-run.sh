@@ -19,7 +19,21 @@
 # before first-run can succeed — see DOCS.md.
 set -uo pipefail
 
-MARKER="${HOME}/.ha-install-complete"
+# Defensive default: systemd's per-unit environment isn't guaranteed to
+# inherit the image's `ENV ALLSKY_HOME=...` just because PID 1 had it, so
+# allsky-ha-first-run.service also sets this explicitly via `Environment=`.
+ALLSKY_HOME="${ALLSKY_HOME:-/home/allsky/allsky}"
+
+# The marker MUST live inside ${ALLSKY_HOME}, not ${HOME}: ${HOME}
+# (/home/allsky) is in the container's disposable writable layer, while
+# ${ALLSKY_HOME} is a symlink into /data/allsky (see
+# allsky-ha-persist-init.sh), which survives an add-on image update. A
+# marker outside the persisted tree would "forget" that install already
+# ran on every image update, and re-running install.sh against an
+# existing install can overwrite already-configured settings — the
+# whiptail shim auto-answers its "already installed, continue?" prompt
+# with "Yes".
+MARKER="${ALLSKY_HOME}/.ha-install-complete"
 LOG="/var/log/allsky-ha-first-run.log"
 
 exec > >(tee -a "$LOG") 2>&1

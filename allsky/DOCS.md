@@ -147,8 +147,10 @@ repo with the dialog text — the shim can usually be taught about it.
 2. Bump this add-on's own `version` in `allsky/config.yaml`
    (independent of Allsky's version — this is the add-on wrapper's own
    version number) and add a line to `CHANGELOG.md`.
-3. Push a tag; `.github/workflows/build.yml` rebuilds and republishes the
-   multi-arch image.
+3. Merge/push those changes to `main` (or run the workflow manually via
+   "Run workflow" in the Actions tab) — `.github/workflows/build.yml`
+   triggers on pushes to `main` under `allsky/**`, not on tags, and
+   rebuilds/republishes the multi-arch image.
 
 Note this only changes what a **fresh install** clones. An already-running
 add-on upgrades Allsky itself through Allsky's own WebUI "Update" button,

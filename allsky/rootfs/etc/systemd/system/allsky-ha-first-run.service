@@ -11,6 +11,7 @@ RemainAfterExit=yes
 User=allsky
 Group=allsky
 WorkingDirectory=/home/allsky/allsky
+Environment=ALLSKY_HOME=/home/allsky/allsky
 ExecStart=/usr/local/bin/allsky-ha-first-run.sh
 TimeoutStartSec=1800
 StandardOutput=journal
