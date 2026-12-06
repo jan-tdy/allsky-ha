@@ -1,0 +1,19 @@
+[Unit]
+Description=Allsky HA add-on: ensure persistent /data/allsky is in place
+Documentation=https://github.com/jan-tdy/allsky-ha
+DefaultDependencies=no
+Before=allsky-ha-first-run.service
+After=local-fs.target
+Requires=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=root
+ExecStart=/usr/local/bin/allsky-ha-persist-init.sh
+TimeoutStartSec=300
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

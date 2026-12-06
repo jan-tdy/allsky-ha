@@ -17,7 +17,7 @@ where the approach was discussed with the Allsky maintainers.
 - Clones a **pinned** Allsky release at image build time (see
   [Bumping the Allsky version](#bumping-the-allsky-version)).
 - On the container's **first boot only**, runs the real, upstream
-  `install.sh --skip` non-interactively (see
+  `install.sh` non-interactively (see
   [How unattended install works](#how-unattended-install-works)) to finish
   setup: install Allsky's own OS packages, compile its capture binary,
   and enable its services.
@@ -66,6 +66,25 @@ switch to an explicit `devices:` list for your specific hardware.
   `80`, in case Ingress doesn't get along with some part of Allsky's
   WebUI (e.g. features that assume they're served from `/`).
 
+## Persistence
+
+The upstream installer writes everything (its own code, your settings,
+captured images) under one directory, `ALLSKY_HOME` (`~/allsky`). An HA
+add-on's container is routinely recreated — on every image update, and
+on some restarts — and anything in its writable layer that isn't under
+`/data` (Supervisor's persistent per-add-on storage) is lost when that
+happens.
+
+So `ALLSKY_HOME` (`/home/allsky/allsky`) is actually a **symlink into
+`/data/allsky`**, set up on every container start by
+`allsky-ha-persist-init.service`/`.sh` before first-run install even
+runs: on the very first start it seeds `/data/allsky` from the image's
+baked-in clone; on every start after that it leaves `/data/allsky` (your
+real install) untouched and just re-creates the symlink, since an image
+update replaces the container's own `/home/allsky/allsky` with a fresh
+plain directory again. Net effect: update the add-on image as often as
+you like, your Allsky config and captured images survive.
+
 ## How unattended install works
 
 Allsky's `install.sh` is written to be run interactively, via `whiptail`
@@ -74,6 +93,24 @@ as of this writing has **no built-in non-interactive/unattended flag**.
 This add-on works around that with a shim: `rootfs/usr/local/bin/whiptail`
 is placed earlier on `PATH` than the real `/usr/bin/whiptail`, and while
 first-run is in progress it auto-answers every dialog:
+
+Note: the installer is run **without** `--skip`/`--skip2`. Those flags
+exist for re-running `install.sh` on a machine that already has Allsky's
+packages and web server installed — on the pinned version this add-on
+tracks, passing either on a bare container makes `install_webserver_et_al()`
+and most of `install_dependencies_etc()` return immediately, **before**
+installing `lighttpd`, `php-fpm`, or Allsky's other dependencies, so the
+WebUI would never actually come up. Running the plain installer means it
+does its own `apt-get install`s and compiles its capture binary at
+first-run, same as it would on a fresh Raspberry Pi — slower on first
+boot (needs internet), but actually functional.
+
+The installer also **hard-exits if it detects no camera at all**
+(`get_connected_cameras`). This add-on cannot work around that — a camera
+genuinely has to be attached and visible in the container (see
+[Device access](#device-access)) before first-run can succeed. If it's
+missing, first-run fails cleanly, logs why, and retries on the next
+container start.
 
 - yes/no and message dialogs: "Yes"/"OK" — **except** a yes/no dialog
   whose text mentions "reboot," which gets "No," so install.sh's final
@@ -95,8 +132,8 @@ it by hand:
 ha addons terminal allsky         # or: docker exec -it addon_local_allsky bash
 su - allsky
 cd ~/allsky
-ALLSKY_HA_UNATTENDED=1 ./install.sh --skip     # retry the unattended run, or
-./install.sh --skip                            # drop the env var for the real interactive whiptail dialogs
+ALLSKY_HA_UNATTENDED=1 ./install.sh     # retry the unattended run, or
+./install.sh                            # drop the env var for the real interactive whiptail dialogs
 ```
 
 If you hit a dialog the shim answers wrong, please open an issue on this

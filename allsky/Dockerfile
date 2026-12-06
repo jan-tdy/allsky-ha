@@ -67,10 +67,16 @@ RUN useradd -m -s /bin/bash allsky \
     && chmod 0440 /etc/sudoers.d/allsky
 
 # --- clone the pinned, unmodified Allsky source -----------------------------
+# Cloned into a "seed" directory, not ALLSKY_HOME itself: the live
+# ALLSKY_HOME (/home/allsky/allsky) becomes a symlink into /data/allsky —
+# Supervisor's persistent per-add-on storage — created on first boot by
+# allsky-ha-persist-init.service, so an add-on image update/reinstall
+# (which replaces this container's writable layer) doesn't wipe the
+# installed Allsky tree, its settings, or captured images.
 USER allsky
 WORKDIR /home/allsky
 RUN git clone --branch "${ALLSKY_VERSION}" --depth 1 \
-        https://github.com/AllskyTeam/allsky.git allsky
+        https://github.com/AllskyTeam/allsky.git allsky-image-seed
 
 USER root
 
@@ -78,8 +84,11 @@ USER root
 COPY rootfs/ /
 RUN chmod +x /usr/local/bin/whiptail \
              /usr/local/bin/allsky-ha-options.sh \
+             /usr/local/bin/allsky-ha-persist-init.sh \
              /usr/local/bin/allsky-ha-first-run.sh \
     && mkdir -p /etc/systemd/system/multi-user.target.wants \
+    && ln -sf /etc/systemd/system/allsky-ha-persist-init.service \
+              /etc/systemd/system/multi-user.target.wants/allsky-ha-persist-init.service \
     && ln -sf /etc/systemd/system/allsky-ha-first-run.service \
               /etc/systemd/system/multi-user.target.wants/allsky-ha-first-run.service
 

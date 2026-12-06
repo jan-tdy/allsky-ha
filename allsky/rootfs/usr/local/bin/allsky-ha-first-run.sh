@@ -6,6 +6,17 @@
 # upgrades (through the Allsky WebUI's own "Update" button, which uses
 # install.sh --update) keep working afterwards, per the design discussed
 # in https://github.com/AllskyTeam/allsky/discussions/5717.
+#
+# Deliberately does NOT pass --skip/--skip2: in the pinned install.sh,
+# those make install_webserver_et_al() and install_dependencies_etc()
+# return before installing lighttpd/php-fpm/the compile toolchain — they
+# exist for re-running on a machine that already has Allsky's packages,
+# which a fresh container never does. Running the plain installer means
+# it does its own apt-get installs and `make -C src`, same as on a Pi.
+#
+# install.sh also hard-exits if it detects no camera at all, so this
+# add-on genuinely needs a camera attached and visible in the container
+# before first-run can succeed — see DOCS.md.
 set -uo pipefail
 
 MARKER="${HOME}/.ha-install-complete"
@@ -57,16 +68,18 @@ export ALLSKY_HA_MENU_PREFERENCE="${ALLSKY_HA_CAMERA_TYPE}"
 export PATH="/usr/local/bin:${PATH}"
 export DEBIAN_FRONTEND=noninteractive
 
-echo "[allsky-ha] Launching upstream install.sh --skip (unattended via whiptail shim)."
-if ./install.sh --skip; then
+echo "[allsky-ha] Launching upstream install.sh (unattended via whiptail shim)."
+if ./install.sh; then
     echo "[allsky-ha] install.sh finished successfully."
     date > "$MARKER"
 else
     rc=$?
     echo "[allsky-ha] ERROR: install.sh exited with status ${rc}."
+    echo "[allsky-ha] If no camera is attached/detected, this is expected: install.sh"
+    echo "[allsky-ha] refuses to continue without one. Attach a camera and restart the add-on."
     echo "[allsky-ha] No marker file written, so this will retry on next container start."
     echo "[allsky-ha] You can also run it by hand: 'ha addons terminal allsky' or 'docker exec -it addon_local_allsky bash', then re-run as the allsky user:"
-    echo "[allsky-ha]   su - allsky -c 'cd ${ALLSKY_HOME} && ALLSKY_HA_UNATTENDED=1 ./install.sh --skip'"
+    echo "[allsky-ha]   su - allsky -c 'cd ${ALLSKY_HOME} && ALLSKY_HA_UNATTENDED=1 ./install.sh'"
     echo "[allsky-ha] or drop ALLSKY_HA_UNATTENDED to get the real interactive whiptail dialogs over a TTY instead."
     exit "$rc"
 fi
