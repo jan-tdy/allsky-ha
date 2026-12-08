@@ -98,6 +98,22 @@ export ALLSKY_HA_MENU_PREFERENCE="${ALLSKY_HA_LOCALE},${ALLSKY_HA_LOCALE%%.*},${
 export PATH="/usr/local/bin:${PATH}"
 export DEBIAN_FRONTEND=noninteractive
 
+# --- camera device diagnostics ---------------------------------------------
+# Printed unconditionally (success or not) so this shows up in the add-on's
+# own Supervisor-visible log on every attempt, with no exec/terminal access
+# into the container needed — see DOCS.md's "Host camera prerequisite":
+# these nodes only exist if the CSI overlay loaded on the HOST, which this
+# add-on cannot do or detect on its own.
+echo "[allsky-ha] Camera device diagnostics (CSI overlay/host-side, see DOCS.md):"
+echo "[allsky-ha]   /dev/video*: $(ls /dev/video* 2>&1 | tr '\n' ' ')"
+echo "[allsky-ha]   /dev/media*: $(ls /dev/media* 2>&1 | tr '\n' ' ')"
+if command -v v4l2-ctl >/dev/null 2>&1; then
+    echo "[allsky-ha]   v4l2-ctl --list-devices:"
+    v4l2-ctl --list-devices 2>&1 | sed 's/^/[allsky-ha]     /'
+else
+    echo "[allsky-ha]   (v4l2-ctl not installed; raw /dev listing above is all we have.)"
+fi
+
 echo "[allsky-ha] Launching upstream install.sh (unattended via whiptail shim)."
 install_rc=0
 # install.sh's own output also goes into this attempt-only file (as well
