@@ -98,6 +98,47 @@ export ALLSKY_HA_MENU_PREFERENCE="${ALLSKY_HA_LOCALE},${ALLSKY_HA_LOCALE%%.*},${
 export PATH="/usr/local/bin:${PATH}"
 export DEBIAN_FRONTEND=noninteractive
 
+# --- camera device diagnostics ---------------------------------------------
+# Printed unconditionally (success or not) so this shows up in the add-on's
+# own Supervisor-visible log on every attempt, with no exec/terminal access
+# into the container needed — see DOCS.md's "Host camera prerequisite":
+# these nodes only exist if the CSI overlay loaded on the HOST, which this
+# add-on cannot do or detect on its own.
+echo "[allsky-ha] Camera device diagnostics (CSI overlay/host-side, see DOCS.md):"
+echo "[allsky-ha]   /dev/video*: $(ls /dev/video* 2>&1 | tr '\n' ' ')"
+echo "[allsky-ha]   /dev/media*: $(ls /dev/media* 2>&1 | tr '\n' ' ')"
+if command -v v4l2-ctl >/dev/null 2>&1; then
+    echo "[allsky-ha]   v4l2-ctl --list-devices:"
+    v4l2-ctl --list-devices 2>&1 | sed 's/^/[allsky-ha]     /'
+else
+    echo "[allsky-ha]   (v4l2-ctl not installed; raw /dev listing above is all we have.)"
+fi
+
+# Run the exact probe install.sh's own determineCommandToUse() runs
+# (timeout 120 "${CMD}" --timeout 1 --nopreview), but with our own
+# stderr captured and printed unconditionally: install.sh itself calls
+# this with IGNORE_ERRORS=true from inside get_connected_cameras(), so
+# its real failure reason only ever reaches Allsky's OWN internal log
+# (via display_msg --logonly), never this add-on's Supervisor-visible
+# log. If the host-level diagnostics above show the sensor IS bound
+# (e.g. dmesg has "Using sensor imx477 ... for capture"), the next
+# place to look is here — a libcamera/pipeline-handler failure inside
+# THIS container is a different problem from a missing host overlay.
+if command -v rpicam-still >/dev/null 2>&1; then
+    echo "[allsky-ha]   rpicam-still --list-cameras:"
+    rpicam-still --list-cameras 2>&1 | sed 's/^/[allsky-ha]     /'
+    PROBE_OUT="$(timeout 120 rpicam-still --timeout 1 --nopreview -o /tmp/allsky-ha-camera-probe.jpg 2>&1)"
+    PROBE_RC=$?
+    rm -f /tmp/allsky-ha-camera-probe.jpg
+    echo "[allsky-ha]   rpicam-still --timeout 1 --nopreview exit code: ${PROBE_RC}"
+    echo "${PROBE_OUT}" | sed 's/^/[allsky-ha]     /'
+elif command -v libcamera-still >/dev/null 2>&1; then
+    echo "[allsky-ha]   libcamera-still --list-cameras:"
+    libcamera-still --list-cameras 2>&1 | sed 's/^/[allsky-ha]     /'
+else
+    echo "[allsky-ha]   Neither rpicam-still nor libcamera-still found on PATH."
+fi
+
 echo "[allsky-ha] Launching upstream install.sh (unattended via whiptail shim)."
 install_rc=0
 # install.sh's own output also goes into this attempt-only file (as well
