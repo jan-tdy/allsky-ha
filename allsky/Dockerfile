@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.4.1" \
+LABEL io.hass.version="0.5.0" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -50,6 +50,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         gawk \
         usbutils \
         v4l-utils \
+        libcap2-bin \
     && sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen \
     && locale-gen \
     && apt-get clean \
@@ -110,7 +111,31 @@ RUN set -eux; \
         apt-get install -y --no-install-recommends rpicam-apps-lite; \
         apt-get clean; \
         rm -rf /var/lib/apt/lists/*; \
+        for bin in rpicam-still rpicam-vid rpicam-jpeg rpicam-hello \
+                   rpicam-raw libcamera-still libcamera-vid libcamera-jpeg \
+                   libcamera-hello libcamera-raw; do \
+            path="$(command -v "${bin}" || true)"; \
+            [ -n "${path}" ] && setcap cap_dac_override+ep "${path}"; \
+        done; \
     fi
+# Real hardware (Pi 5) confirmed /dev itself is mounted read-only in this
+# add-on's container (full_access's device bind mount, not writable even
+# as root — see allsky-ha-first-run-wrapper.sh's own history), so neither
+# chmod nor a udev rule can give the camera device nodes (/dev/video*,
+# /dev/media*, and especially /dev/dma_heap/* — mode 0600 root:root, no
+# group bits to exploit at all) the permissions the unprivileged "allsky"
+# user needs. On real Raspberry Pi OS this works because the default
+# "pi" user starts in the "video"/"render" groups and a udev rule sets
+# dma_heap's group — neither of which this from-scratch Debian container
+# has, and nothing here can add short of changing the HOST, which this
+# add-on cannot do. `setcap cap_dac_override+ep` on these specific
+# camera binaries instead grants them the capability to bypass Unix file
+# permission checks entirely (like a scoped setuid-root), independent of
+# /dev's own permissions or read-only state — the setcap'd attribute
+# lives on this binary file, on the container's normal (writable) root
+# filesystem, not on /dev. Requires `DAC_OVERRIDE` in config.yaml's
+# `privileged:` list: a process can only gain a file capability that's
+# already in its container's bounding set.
 
 # --- non-root "allsky" user -------------------------------------------------
 # install.sh assumes a regular user with passwordless sudo (the normal
