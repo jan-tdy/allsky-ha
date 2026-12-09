@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.1
+
+- Fix the arm64 image build, broken by 0.5.0: the setcap loop's
+  `[ -n "${path}" ] && setcap ...` returns a non-zero exit status under
+  `set -e` whenever a binary isn't installed (several of the
+  `rpicam-*`/`libcamera-*` names aren't in `rpicam-apps-lite`), which
+  aborted the whole `RUN` step and failed the build. Use a proper
+  `if`/`fi` instead, which doesn't trip `set -e` when the condition is
+  false.
+
 ## 0.5.0
 
 - The 0.4.1 diagnostics proved `chmod` can never fix camera device

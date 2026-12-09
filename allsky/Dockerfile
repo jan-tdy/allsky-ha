@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.5.0" \
+LABEL io.hass.version="0.5.1" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -115,7 +115,7 @@ RUN set -eux; \
                    rpicam-raw libcamera-still libcamera-vid libcamera-jpeg \
                    libcamera-hello libcamera-raw; do \
             path="$(command -v "${bin}" || true)"; \
-            [ -n "${path}" ] && setcap cap_dac_override+ep "${path}"; \
+            if [ -n "${path}" ]; then setcap cap_dac_override+ep "${path}"; fi; \
         done; \
     fi
 # Real hardware (Pi 5) confirmed /dev itself is mounted read-only in this
