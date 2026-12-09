@@ -23,6 +23,18 @@
 # to re-run on every container start, not just first-run: a fresh
 # container gets fresh (default-permission) device nodes each time, and
 # Allsky's ongoing capture process (not just install.sh) needs this too.
-chmod a+rw /dev/video* /dev/media* /dev/dma_heap/* 2>/dev/null || true
+#
+# NOT suppressing stderr here on purpose: a first attempt at this
+# swallowed chmod's own errors (2>/dev/null), and on real hardware the
+# "allsky" user still got "Permission denied" afterwards with no clue
+# why in this add-on's log — chmod itself may be failing (e.g. /dev
+# bind-mounted read-only, or a cgroup/LSM denial that looks like EPERM
+# rather than a plain DAC issue), not just being a no-op. Print
+# precisely what we attempted and the before/after permissions so the
+# next failure is diagnosable from the Supervisor log alone.
+echo "[allsky-ha] Fixing up camera device permissions for the allsky user:"
+ls -la /dev/video0 /dev/media0 /dev/dma_heap/ 2>&1 | sed 's/^/[allsky-ha]   before: /'
+chmod -v a+rw /dev/video* /dev/media* /dev/dma_heap/* 2>&1 | sed 's/^/[allsky-ha]   /'
+ls -la /dev/video0 /dev/media0 /dev/dma_heap/ 2>&1 | sed 's/^/[allsky-ha]   after:  /'
 
 exec su -s /bin/sh -l allsky -c /usr/local/bin/allsky-ha-first-run.sh
