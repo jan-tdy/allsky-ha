@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0
+
+- Fix "No connected cameras were detected" on real Pi 5 + RPi HQ Camera
+  (IMX477) hardware where the sensor WAS correctly bound at the kernel
+  level (confirmed via `dmesg`): the new camera diagnostics (0.3.0)
+  showed `v4l2-ctl --list-devices` failing to open `/dev/video0`
+  ("Permission denied") and `rpicam-still` failing to allocate a buffer
+  ("Could not open any dmaHeap device") — plain Unix permission errors,
+  not missing devices. `full_access: true` only clears the container's
+  cgroup device rules; it doesn't make the unprivileged `allsky` user
+  (no supplementary groups) able to open device files owned
+  `root:video`/`root:root`. The first-run wrapper now `chmod a+rw`s
+  `/dev/video*`, `/dev/media*` and `/dev/dma_heap/*` as root before
+  dropping to the `allsky` user, on every container start.
+
 ## 0.3.0
 
 - Fix `allsky-ha-first-run.log` being unwritable by the `allsky` user:
