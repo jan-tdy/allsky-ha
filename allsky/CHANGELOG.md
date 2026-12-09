@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1
+
+- The 0.4.0 `chmod a+rw` camera-device fix still didn't fix
+  `/dev/video0` "Permission denied" on real Pi 5 hardware, and its
+  errors were silenced (`2>/dev/null`), so the log gave no clue why.
+  Stop suppressing chmod's own errors and log before/after `ls -la` on
+  the device nodes, so the actual cause (e.g. a read-only `/dev` mount)
+  shows up in the add-on's own Supervisor-visible log on the next
+  attempt.
+
 ## 0.4.0
 
 - Fix "No connected cameras were detected" on real Pi 5 + RPi HQ Camera
