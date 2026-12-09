@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.2
+
+- **Fix a bug introduced in 0.5.0 that would have blocked this add-on
+  from installing/updating at all.** `DAC_OVERRIDE`, added to
+  config.yaml's `privileged:` list in 0.5.0, is not in HA Supervisor's
+  own allowed `Capabilities` list
+  (home-assistant/supervisor's `docker/const.py`) — Supervisor rejects
+  add-on configs requesting it, so this would have failed to
+  install/update entirely. Caught by an automated review on PR #8,
+  after 0.5.0 and 0.5.1 had already merged (their Docker image builds
+  succeeded, since this is purely a Supervisor-side config check, not
+  a build-time one).
+- Replaces `DAC_OVERRIDE`/`setcap cap_dac_override+ep` with
+  `DAC_READ_SEARCH`/`setcap cap_dac_read_search+ep`, which Supervisor
+  does accept. This still fixes `/dev/dma_heap/*` access specifically
+  because libcamera's `DmaBufAllocator` opens those nodes `O_RDONLY`
+  (confirmed against upstream libcamera source) — a read-only open
+  only needs the read permission check `DAC_READ_SEARCH` bypasses, not
+  write.
+- `/dev/video*`/`/dev/media*` need `O_RDWR`, which `DAC_READ_SEARCH`
+  doesn't cover, so those are now fixed separately and more simply:
+  the first-run wrapper adds the `allsky` user to a group matching
+  `/dev/video0`'s actual (host-dependent, read at container start, not
+  hardcoded) GID.
+
 ## 0.5.1
 
 - Fix the arm64 image build, broken by 0.5.0: the setcap loop's

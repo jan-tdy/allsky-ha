@@ -138,7 +138,7 @@ The add-on requests `full_access: true` (for camera/device passthrough)
 plus a small `privileged:` capability list (`SYS_ADMIN`, `SYS_RESOURCE`,
 `SYS_TIME` — a conservative carry-over from an earlier systemd-based
 design, not yet re-verified as the minimal set this add-on actually
-needs — plus `DAC_OVERRIDE`, see below) and `apparmor: false`. All of
+needs — plus `DAC_READ_SEARCH`, see below) and `apparmor: false`. All of
 this requires Protection Mode off (above). Allsky needs direct access to
 whatever subset of the following the attached camera/sensors require,
 and this varies by hardware:
@@ -173,20 +173,38 @@ themselves (chmod, chgrp, ACLs, a udev rule run from inside the
 container) can work, short of changing the HOST, which this add-on
 cannot do.
 
-Fixed instead with `setcap cap_dac_override+ep` on the
-`rpicam-*`/`libcamera-*` binaries in the Dockerfile. A Linux file
-capability lives on the binary file itself, on the container's normal
-(writable) root filesystem, not on `/dev` — it's unaffected by `/dev`
-being read-only. `CAP_DAC_OVERRIDE` makes that specific binary bypass
-Unix file permission checks entirely for as long as it runs, same
-effect as a scoped setuid-root binary, regardless of the device nodes'
-own (unfixable) permissions. This needs `DAC_OVERRIDE` in
-config.yaml's `privileged:` list: a container can only hand a process
-a file capability already in its own bounding set.
+`/dev/dma_heap/*` is fixed instead with `setcap
+cap_dac_read_search+ep` on the `rpicam-*`/`libcamera-*` binaries in
+the Dockerfile. A Linux file capability lives on the binary file
+itself, on the container's normal (writable) root filesystem, not on
+`/dev` — it's unaffected by `/dev` being read-only. `CAP_DAC_OVERRIDE`
+would bypass both read and write permission checks and was tried
+first (0.5.0/0.5.1), but **HA Supervisor doesn't accept that
+capability at all** — it's not in Supervisor's own allowed
+[`Capabilities`](https://github.com/home-assistant/supervisor/blob/main/supervisor/docker/const.py)
+list, so an add-on requesting it fails to install/update entirely (an
+automated review on PR #8 caught this after those two versions had
+already merged). `CAP_DAC_READ_SEARCH` *is* on that list, and it's
+enough here specifically because libcamera's `DmaBufAllocator` opens
+these dma_heap nodes `O_RDONLY` (confirmed against
+`raspberrypi/libcamera`'s `dma_buf_allocator.cpp`) — a read-only open
+only needs the read permission check this capability bypasses, not
+write. This needs `DAC_READ_SEARCH` in config.yaml's `privileged:`
+list: a container can only hand a process a file capability already
+in its own bounding set.
+
+`/dev/video*`/`/dev/media*` need `O_RDWR`, which `DAC_READ_SEARCH`
+doesn't cover, so those are fixed the ordinary way instead: the
+first-run wrapper adds the `allsky` user to a group matching
+`/dev/video0`'s actual GID, read at container start (not hardcoded —
+confirmed this varies between Raspberry Pi OS versions/hosts), same
+as how install.sh itself adds its invoking user to the `video` group
+later in a normal (non-containerized) install.
 
 Allsky's own capture process (compiled from source by `install.sh`,
-not present at image-build time) may need the same treatment once
-install gets far enough to reach it — not yet confirmed either way.
+not present at image-build time) may need the same `setcap` treatment
+once install gets far enough to reach it — not yet confirmed either
+way.
 
 ## WebUI access
 

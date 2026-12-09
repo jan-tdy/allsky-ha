@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.5.1" \
+LABEL io.hass.version="0.5.2" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -115,27 +115,30 @@ RUN set -eux; \
                    rpicam-raw libcamera-still libcamera-vid libcamera-jpeg \
                    libcamera-hello libcamera-raw; do \
             path="$(command -v "${bin}" || true)"; \
-            if [ -n "${path}" ]; then setcap cap_dac_override+ep "${path}"; fi; \
+            if [ -n "${path}" ]; then setcap cap_dac_read_search+ep "${path}"; fi; \
         done; \
     fi
 # Real hardware (Pi 5) confirmed /dev itself is mounted read-only in this
 # add-on's container (full_access's device bind mount, not writable even
 # as root — see allsky-ha-first-run-wrapper.sh's own history), so neither
-# chmod nor a udev rule can give the camera device nodes (/dev/video*,
-# /dev/media*, and especially /dev/dma_heap/* — mode 0600 root:root, no
+# chmod nor a udev rule can give /dev/dma_heap/* (mode 0600 root:root, no
 # group bits to exploit at all) the permissions the unprivileged "allsky"
-# user needs. On real Raspberry Pi OS this works because the default
-# "pi" user starts in the "video"/"render" groups and a udev rule sets
-# dma_heap's group — neither of which this from-scratch Debian container
-# has, and nothing here can add short of changing the HOST, which this
-# add-on cannot do. `setcap cap_dac_override+ep` on these specific
-# camera binaries instead grants them the capability to bypass Unix file
-# permission checks entirely (like a scoped setuid-root), independent of
-# /dev's own permissions or read-only state — the setcap'd attribute
-# lives on this binary file, on the container's normal (writable) root
-# filesystem, not on /dev. Requires `DAC_OVERRIDE` in config.yaml's
-# `privileged:` list: a process can only gain a file capability that's
-# already in its container's bounding set.
+# user needs. `setcap cap_dac_read_search+ep` on these specific camera
+# binaries instead grants them the capability to bypass Unix file READ
+# permission checks (not write — CAP_DAC_OVERRIDE would cover both, but
+# HA Supervisor doesn't accept that capability at all; see config.yaml's
+# own comment on this), independent of /dev's own permissions or
+# read-only state. This is enough specifically because libcamera's
+# DmaBufAllocator opens dma_heap device nodes O_RDONLY (confirmed
+# against raspberrypi/libcamera's dma_buf_allocator.cpp) — a read-only
+# open only needs the read check this capability bypasses. The
+# setcap'd attribute lives on this binary file, on the container's
+# normal (writable) root filesystem, not on /dev. Requires
+# `DAC_READ_SEARCH` in config.yaml's `privileged:` list: a process can
+# only gain a file capability that's already in its container's
+# bounding set. /dev/video*/dev/media* need O_RDWR, which this
+# capability doesn't cover, so those are fixed separately — see the
+# first-run wrapper's own comment.
 
 # --- non-root "allsky" user -------------------------------------------------
 # install.sh assumes a regular user with passwordless sudo (the normal
