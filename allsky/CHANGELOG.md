@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0
+
+- Fix `allsky-ha-first-run.log` being unwritable by the `allsky` user:
+  confirmed on real hardware, `tee` couldn't create the file since
+  first-run's own log redirection runs as `allsky` (not via `sudo`) and
+  `/var/log` is `root:root`. Pre-create the file owned by `allsky`.
+- Log camera `/dev/video*`/`/dev/media*` state, `v4l2-ctl --list-devices`,
+  and a direct `rpicam-still --list-cameras` / `--timeout 1 --nopreview`
+  probe unconditionally on every first-run attempt. install.sh's own
+  camera probe runs with errors ignored, so its real failure reason
+  never reached this add-on's Supervisor-visible log before — useful
+  for diagnosing a "No connected cameras were detected" failure without
+  needing any exec/terminal access into the container or host. Added
+  `v4l-utils` to the image for this.
+
 ## 0.2.0
 
 - Document that the two GHCR packages this workflow pushes to

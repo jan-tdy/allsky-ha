@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.2.0" \
+LABEL io.hass.version="0.3.0" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
