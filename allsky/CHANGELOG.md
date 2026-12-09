@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.5.0
+
+- The 0.4.1 diagnostics proved `chmod` can never fix camera device
+  permissions in this container: real Pi 5 hardware showed `/dev`
+  itself is mounted **read-only** (`chmod: ... Read-only file system`,
+  even as root), and `/dev/dma_heap/*` is mode `0600 root:root` (no
+  group bits at all, so group membership couldn't have helped either).
+  Fix camera access instead with `setcap cap_dac_override+ep` on the
+  `rpicam-*`/`libcamera-*` binaries in the Dockerfile — a file
+  capability lives on the container's normal (writable) root
+  filesystem, not on `/dev`, and lets that specific binary bypass Unix
+  file permission checks entirely regardless of the device nodes' own
+  permissions. Requires adding `DAC_OVERRIDE` to config.yaml's
+  `privileged:` list (a container can only hand a process a file
+  capability already in its own bounding set). Drops the now-proven-
+  futile `chmod` attempt from the first-run wrapper.
+- This fixes `install.sh`'s own camera-detection step (which shells out
+  to `rpicam-still`); Allsky's own compiled capture binary (built by
+  `install.sh` from source, so it doesn't exist at image-build time)
+  may need the same `setcap` treatment once install gets far enough to
+  hit it — not yet confirmed either way.
+
 ## 0.4.1
 
 - The 0.4.0 `chmod a+rw` camera-device fix still didn't fix

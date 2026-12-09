@@ -138,8 +138,8 @@ The add-on requests `full_access: true` (for camera/device passthrough)
 plus a small `privileged:` capability list (`SYS_ADMIN`, `SYS_RESOURCE`,
 `SYS_TIME` — a conservative carry-over from an earlier systemd-based
 design, not yet re-verified as the minimal set this add-on actually
-needs) and `apparmor: false`. All of this requires Protection Mode off
-(above). Allsky needs direct access to
+needs — plus `DAC_OVERRIDE`, see below) and `apparmor: false`. All of
+this requires Protection Mode off (above). Allsky needs direct access to
 whatever subset of the following the attached camera/sensors require,
 and this varies by hardware:
 
@@ -162,11 +162,31 @@ CSI sensor correctly bound at the kernel level (visible in `dmesg`),
 `v4l2-ctl` still failed to open `/dev/video0` ("Permission denied") and
 `rpicam-still` still failed to allocate a capture buffer ("Could not
 open any dmaHeap device"), both as plain DAC permission errors, not
-missing devices. The add-on's first-run wrapper now `chmod a+rw`s
-`/dev/video*`, `/dev/media*` and `/dev/dma_heap/*` as root before
-dropping to the `allsky` user, on every container start (not just
-first-run) — a fresh container gets fresh device nodes each time, and
-Allsky's ongoing capture process needs this too, not just install.sh.
+missing devices.
+
+A `chmod a+rw` fix on these device nodes was tried first and proved
+impossible: also confirmed on real Pi 5 hardware, this container's
+`/dev` is mounted **read-only** (`chmod` fails with "Read-only file
+system" even as root), and `/dev/dma_heap/*` is mode `0600 root:root`
+— no group bits at all, so no permission fix on the device nodes
+themselves (chmod, chgrp, ACLs, a udev rule run from inside the
+container) can work, short of changing the HOST, which this add-on
+cannot do.
+
+Fixed instead with `setcap cap_dac_override+ep` on the
+`rpicam-*`/`libcamera-*` binaries in the Dockerfile. A Linux file
+capability lives on the binary file itself, on the container's normal
+(writable) root filesystem, not on `/dev` — it's unaffected by `/dev`
+being read-only. `CAP_DAC_OVERRIDE` makes that specific binary bypass
+Unix file permission checks entirely for as long as it runs, same
+effect as a scoped setuid-root binary, regardless of the device nodes'
+own (unfixable) permissions. This needs `DAC_OVERRIDE` in
+config.yaml's `privileged:` list: a container can only hand a process
+a file capability already in its own bounding set.
+
+Allsky's own capture process (compiled from source by `install.sh`,
+not present at image-build time) may need the same treatment once
+install gets far enough to reach it — not yet confirmed either way.
 
 ## WebUI access
 
