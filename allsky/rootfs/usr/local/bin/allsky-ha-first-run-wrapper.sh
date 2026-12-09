@@ -6,4 +6,23 @@
 # installers also just refuse to run at all as root. `su -l` drops to
 # the allsky user with a proper login environment (HOME, etc.) before
 # handing off to the real first-run script.
+#
+# Camera device nodes (confirmed on real Pi 5 hardware: /dev/video*,
+# /dev/media*, and /dev/dma_heap/*) come from the container's own fresh
+# /dev on every start, owned root:video/root:root with group-only
+# permissions. The "allsky" user has no supplementary groups (just a
+# plain `useradd -m`), so even though `full_access: true` gives this
+# add-on's cgroup the right to open these devices at all, the "allsky"
+# user's own DAC permissions on the device files still say no —
+# confirmed by `v4l2-ctl --list-devices` logging "Permission denied" on
+# /dev/video0 and rpicam-still logging "Could not open any dmaHeap
+# device" in allsky-ha-first-run.sh's diagnostics, despite the sensor
+# being correctly bound at the kernel level (dmesg). Matching GIDs would
+# be more surgical, but the host's video/render GIDs aren't known ahead
+# of time, so just open these specific nodes up for everyone. This has
+# to re-run on every container start, not just first-run: a fresh
+# container gets fresh (default-permission) device nodes each time, and
+# Allsky's ongoing capture process (not just install.sh) needs this too.
+chmod a+rw /dev/video* /dev/media* /dev/dma_heap/* 2>/dev/null || true
+
 exec su -s /bin/sh -l allsky -c /usr/local/bin/allsky-ha-first-run.sh

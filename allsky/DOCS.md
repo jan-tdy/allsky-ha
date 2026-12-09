@@ -153,6 +153,21 @@ schema to cover "whichever of these exist on this specific host." If
 you're uncomfortable with that, you can fork this add-on and switch to
 an explicit `devices:` list for your specific hardware.
 
+`full_access` only clears the container's cgroup device rules (the
+kernel-level "may this container open this device at all" check) — it
+doesn't change the device files' own Unix permissions inside the
+container, and the unprivileged `allsky` user Allsky actually runs as
+has no supplementary groups. Confirmed on real Pi 5 hardware: with the
+CSI sensor correctly bound at the kernel level (visible in `dmesg`),
+`v4l2-ctl` still failed to open `/dev/video0` ("Permission denied") and
+`rpicam-still` still failed to allocate a capture buffer ("Could not
+open any dmaHeap device"), both as plain DAC permission errors, not
+missing devices. The add-on's first-run wrapper now `chmod a+rw`s
+`/dev/video*`, `/dev/media*` and `/dev/dma_heap/*` as root before
+dropping to the `allsky` user, on every container start (not just
+first-run) — a fresh container gets fresh device nodes each time, and
+Allsky's ongoing capture process needs this too, not just install.sh.
+
 ## WebUI access
 
 - **Ingress** (default): the add-on shows up in the Home Assistant
