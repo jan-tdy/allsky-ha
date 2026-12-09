@@ -1,6 +1,6 @@
 ---
 name: "Allsky (unofficial)"
-version: "0.5.1"
+version: "0.5.2"
 slug: "allsky"
 description: >-
   Unofficial Home Assistant add-on wrapping the upstream AllskyTeam/allsky
@@ -32,20 +32,29 @@ full_access: true
 # still necessary post-rewrite — worth revisiting once this is
 # confirmed working, but not removed speculatively here.
 #
-# DAC_OVERRIDE: confirmed on real Pi 5 hardware that this container's
-# /dev is mounted read-only (even as root, chmod on /dev/video*/
-# /dev/dma_heap/* fails with "Read-only file system"), and
+# DAC_READ_SEARCH: confirmed on real Pi 5 hardware that this
+# container's /dev is mounted read-only (even as root, chmod on
+# /dev/video*/dma_heap* fails with "Read-only file system"), and
 # /dev/dma_heap/* is mode 0600 root:root (no group bits at all) — so no
 # in-container permission fix on the device nodes themselves is
-# possible. Needed so the Dockerfile's `setcap cap_dac_override+ep` on
-# the camera binaries (see its own comment) actually grants that
-# capability: a container can only hand a process a file capability
-# that's already in its own bounding set.
+# possible. 0.5.0/0.5.1 tried DAC_OVERRIDE for this, but HA Supervisor
+# doesn't accept it at all (not in its own allowed Capabilities list —
+# https://github.com/home-assistant/supervisor/blob/main/supervisor/docker/const.py
+# — caught by Codex's review on PR #8 after those versions had already
+# merged) and would have refused to install/update this add-on
+# entirely. DAC_READ_SEARCH *is* on that list, and it's sufficient here
+# because libcamera's DmaBufAllocator opens these dma_heap nodes
+# O_RDONLY (confirmed against raspberrypi/libcamera's
+# dma_buf_allocator.cpp), and DAC_READ_SEARCH bypasses read (not write)
+# permission checks on any file regardless of its owner/mode. See the
+# Dockerfile's `setcap` comment. /dev/video*/dev/media* need O_RDWR
+# instead, which this capability doesn't cover — those are fixed
+# separately, by group membership, in the first-run wrapper.
 privileged:
   - SYS_ADMIN
   - SYS_RESOURCE
   - SYS_TIME
-  - DAC_OVERRIDE
+  - DAC_READ_SEARCH
 apparmor: false
 host_network: false
 ingress: true
