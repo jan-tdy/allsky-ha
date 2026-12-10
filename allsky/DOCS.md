@@ -438,6 +438,20 @@ already-public package stay public.
   camera-detection code only probes for Raspberry Pi cameras and ZWO USB
   devices — a QHY camera can't complete first-run regardless of device
   passthrough, because install.sh never looks for one.
+- **ZWO USB camera device permissions aren't applied automatically yet.**
+  `install.sh`'s own `make install` step installs a udev rule
+  (`asi.rules`, mode `0666` on matching USB nodes) and then calls
+  `udevadm control -R`/`trigger` to make a running `udevd` apply it
+  immediately — this container has no real `udevd` (see "Device
+  access"), so that call is a no-op (see `rootfs/usr/local/bin/udevadm`)
+  and the rule is never actually applied to the live device node. This
+  isn't a regression from that no-op shim: before it existed, the same
+  call just failed outright and aborted the whole install for every
+  camera type, CSI included. It's an existing gap specific to ZWO/USB
+  cameras that still needs its own fix (likely the same group-membership
+  approach `allsky-ha-first-run-wrapper.sh` uses for `/dev/video*`, but
+  for `/dev/bus/usb/*` instead) — not yet done because this add-on
+  hasn't been tested against real ZWO hardware.
 - `amd64` images exist for completeness/non-Pi HA hosts, but `install.sh`
   is itself Pi-oriented in places (e.g. `vcgencmd`, `rpi.gpio` handling) —
   expect some Pi-specific Allsky features to be unavailable off real Pi
