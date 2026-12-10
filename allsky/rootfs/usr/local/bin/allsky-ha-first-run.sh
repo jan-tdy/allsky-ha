@@ -129,7 +129,12 @@ if command -v rpicam-still >/dev/null 2>&1; then
     rpicam-still --list-cameras 2>&1 | sed 's/^/[allsky-ha]     /'
     PROBE_OUT="$(timeout 120 rpicam-still --timeout 1 --nopreview -o /tmp/allsky-ha-camera-probe.jpg 2>&1)"
     PROBE_RC=$?
-    rm -f /tmp/allsky-ha-camera-probe.jpg
+    # rpicam-still is setuid root (see Dockerfile's dma_heap comment), so the
+    # file it just created is root-owned; this script runs as the
+    # unprivileged "allsky" user, and /tmp's sticky bit means only the
+    # owner (or root) may unlink a file there — plain `rm -f` fails with
+    # "Operation not permitted" (harmless, but noisy). `sudo rm -f` instead.
+    sudo rm -f /tmp/allsky-ha-camera-probe.jpg
     echo "[allsky-ha]   rpicam-still --timeout 1 --nopreview exit code: ${PROBE_RC}"
     echo "${PROBE_OUT}" | sed 's/^/[allsky-ha]     /'
 elif command -v libcamera-still >/dev/null 2>&1; then
