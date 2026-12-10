@@ -61,6 +61,21 @@
 # block) is indented with a space, a brace or a quote, never a literal
 # '[' followed by a digit, so it never matches this pattern either way.
 #
+# 0.5.14 fix, found on REAL Pi 5 hardware after 0.5.12/0.5.13 shipped and
+# the segfault still happened identically: rpicam-still colorizes its
+# verbose severity labels with ANSI escape codes even when stdout/stderr
+# are a pipe, not a terminal (confirmed with `od -c` on the actual
+# bytes: a real line is
+# "[3:19:53.990025775] [192]  \033[1;32mINFO \033[1;37mCamera ...",
+# i.e. an ESC[...m sequence sits between the severity label's leading
+# whitespace and "INFO"/"WARN" themselves). The grep pattern below
+# originally expected "INFO"/"WARN" immediately after that whitespace,
+# so it never matched a single real line — the filter was a complete
+# no-op on actual hardware despite passing cleanly in offline testing
+# against manually-reconstructed (uncolored) sample text. Strip ANSI
+# CSI sequences first, unconditionally, so the severity match below
+# works regardless of coloring.
+#
 # amd64 note: rpicam-apps-lite (and this real binary) is only installed on
 # arm64 (see Dockerfile's "Raspberry Pi camera probe tools (arm64 only)"
 # block) — but this shim file itself is copied onto every architecture's
@@ -83,5 +98,6 @@ fi
 
 export LIBCAMERA_LOG_LEVELS="*:ERROR"
 
-"${REAL_BIN}" "$@" 2>&1 | grep -avE '^\[[0-9]+:[0-9]+:[0-9]+\.[0-9]+\] \[[0-9]+\][[:space:]]+(INFO|WARN)\b'
+"${REAL_BIN}" "$@" 2>&1 | sed -u 's/\x1b\[[0-9;]*m//g' | \
+    grep -avE '^\[[0-9]+:[0-9]+:[0-9]+\.[0-9]+\] \[[0-9]+\][[:space:]]+(INFO|WARN)\b'
 exit "${PIPESTATUS[0]}"
