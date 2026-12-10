@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.5.2" \
+LABEL io.hass.version="0.5.3" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -115,7 +115,10 @@ RUN set -eux; \
                    rpicam-raw libcamera-still libcamera-vid libcamera-jpeg \
                    libcamera-hello libcamera-raw; do \
             path="$(command -v "${bin}" || true)"; \
-            if [ -n "${path}" ]; then setcap cap_dac_read_search+ep "${path}"; fi; \
+            if [ -n "${path}" ]; then \
+                setcap cap_dac_read_search+ep "${path}"; \
+                chmod u+s "${path}"; \
+            fi; \
         done; \
     fi
 # Real hardware (Pi 5) confirmed /dev itself is mounted read-only in this
@@ -123,22 +126,43 @@ RUN set -eux; \
 # as root — see allsky-ha-first-run-wrapper.sh's own history), so neither
 # chmod nor a udev rule can give /dev/dma_heap/* (mode 0600 root:root, no
 # group bits to exploit at all) the permissions the unprivileged "allsky"
-# user needs. `setcap cap_dac_read_search+ep` on these specific camera
-# binaries instead grants them the capability to bypass Unix file READ
-# permission checks (not write — CAP_DAC_OVERRIDE would cover both, but
-# HA Supervisor doesn't accept that capability at all; see config.yaml's
-# own comment on this), independent of /dev's own permissions or
-# read-only state. This is enough specifically because libcamera's
-# DmaBufAllocator opens dma_heap device nodes O_RDONLY (confirmed
-# against raspberrypi/libcamera's dma_buf_allocator.cpp) — a read-only
-# open only needs the read check this capability bypasses. The
-# setcap'd attribute lives on this binary file, on the container's
-# normal (writable) root filesystem, not on /dev. Requires
-# `DAC_READ_SEARCH` in config.yaml's `privileged:` list: a process can
-# only gain a file capability that's already in its container's
-# bounding set. /dev/video*/dev/media* need O_RDWR, which this
-# capability doesn't cover, so those are fixed separately — see the
-# first-run wrapper's own comment.
+# user needs.
+#
+# Real hardware testing on 0.5.2 (DAC_READ_SEARCH alone) showed the
+# "allsky" user could open dma_heap devices for READ (confirmed with a
+# setcap'd `cat`: open() succeeded, only the unrelated read() itself
+# failed, since dma_heap nodes aren't meant to be read as a byte
+# stream) — but rpicam-still/libcamera-still still failed with "Could
+# not open any dmaHeap device". Root cause (confirmed against
+# raspberrypi/rpicam-apps's own source, core/dma_heaps.cpp): rpicam-apps
+# has its OWN separate DmaHeap helper class, independent of libcamera's
+# internal DmaBufAllocator, and it opens dma_heap nodes O_RDWR, not
+# O_RDONLY. CAP_DAC_READ_SEARCH only bypasses READ permission checks, so
+# it fixes libcamera's own (O_RDONLY) path but not rpicam-apps's (O_RDWR)
+# one. CAP_DAC_OVERRIDE would bypass both, but HA Supervisor doesn't
+# accept that capability at all (see config.yaml's own comment).
+#
+# Fix: `chmod u+s` (setuid root) on these same binaries. A setuid-root
+# process runs with euid 0, which gets the full DAC bypass (read *and*
+# write) root always has in a container by default (CAP_DAC_OVERRIDE is
+# one of Docker's default 14 capabilities, not something that needs to
+# be requested via config.yaml's `privileged:` list at all) — so this
+# works regardless of Supervisor's capability allowlist. setcap is kept
+# alongside it as a fallback for libcamera's own O_RDONLY path specifically
+# (still requires `DAC_READ_SEARCH` in config.yaml's `privileged:` list),
+# in case setuid ever doesn't apply (e.g. a `nosuid` mount) — belt and
+# suspenders, since this exact area has repeatedly surprised us.
+#
+# This also covers Allsky's own nightly capture, not just install.sh's
+# one-off camera probe: confirmed against upstream AllskyTeam/allsky's
+# source (scripts/functions.sh sets CMD_TO_USE_=rpicam-still, falling
+# back to libcamera-still; capture_RPi.cpp's takeOneExposure() just
+# shells out to that same command via system()/exec()) — Allsky's own
+# compiled `capture_RPi` binary never touches dma_heap itself, so no
+# separate runtime fix is needed for it.
+#
+# /dev/video*/dev/media* need their own fix (group membership, not
+# DAC) — see the first-run wrapper's own comment.
 
 # --- non-root "allsky" user -------------------------------------------------
 # install.sh assumes a regular user with passwordless sudo (the normal

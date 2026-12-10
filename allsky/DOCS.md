@@ -173,38 +173,64 @@ themselves (chmod, chgrp, ACLs, a udev rule run from inside the
 container) can work, short of changing the HOST, which this add-on
 cannot do.
 
-`/dev/dma_heap/*` is fixed instead with `setcap
-cap_dac_read_search+ep` on the `rpicam-*`/`libcamera-*` binaries in
-the Dockerfile. A Linux file capability lives on the binary file
-itself, on the container's normal (writable) root filesystem, not on
-`/dev` — it's unaffected by `/dev` being read-only. `CAP_DAC_OVERRIDE`
-would bypass both read and write permission checks and was tried
-first (0.5.0/0.5.1), but **HA Supervisor doesn't accept that
-capability at all** — it's not in Supervisor's own allowed
-[`Capabilities`](https://github.com/home-assistant/supervisor/blob/main/supervisor/docker/const.py)
-list, so an add-on requesting it fails to install/update entirely (an
-automated review on PR #8 caught this after those two versions had
-already merged). `CAP_DAC_READ_SEARCH` *is* on that list, and it's
-enough here specifically because libcamera's `DmaBufAllocator` opens
-these dma_heap nodes `O_RDONLY` (confirmed against
-`raspberrypi/libcamera`'s `dma_buf_allocator.cpp`) — a read-only open
-only needs the read permission check this capability bypasses, not
-write. This needs `DAC_READ_SEARCH` in config.yaml's `privileged:`
-list: a container can only hand a process a file capability already
-in its own bounding set.
+`/dev/dma_heap/*` is fixed with two layers on the `rpicam-*`/
+`libcamera-*` binaries in the Dockerfile, both living on the binary
+files themselves (the container's normal writable root filesystem,
+not `/dev` — unaffected by `/dev` being read-only):
 
-`/dev/video*`/`/dev/media*` need `O_RDWR`, which `DAC_READ_SEARCH`
-doesn't cover, so those are fixed the ordinary way instead: the
-first-run wrapper adds the `allsky` user to a group matching
-`/dev/video0`'s actual GID, read at container start (not hardcoded —
-confirmed this varies between Raspberry Pi OS versions/hosts), same
-as how install.sh itself adds its invoking user to the `video` group
-later in a normal (non-containerized) install.
+1. `setcap cap_dac_read_search+ep`. `CAP_DAC_OVERRIDE` would bypass
+   both read and write permission checks and was tried first
+   (0.5.0/0.5.1), but **HA Supervisor doesn't accept that capability
+   at all** — it's not in Supervisor's own allowed
+   [`Capabilities`](https://github.com/home-assistant/supervisor/blob/main/supervisor/docker/const.py)
+   list, so an add-on requesting it fails to install/update entirely
+   (an automated review on PR #8 caught this after those two versions
+   had already merged). `CAP_DAC_READ_SEARCH` *is* on that list.
+   Needs `DAC_READ_SEARCH` in config.yaml's `privileged:` list: a
+   container can only hand a process a file capability already in its
+   own bounding set.
+2. `chmod u+s` (setuid root). Real Pi 5 + IMX477 hardware testing of
+   0.5.2 (step 1 alone) showed this wasn't enough: a `getcap`'d test
+   copy of `cat` proved `CAP_DAC_READ_SEARCH` genuinely let the
+   unprivileged `allsky` user `open()` `/dev/dma_heap/*` (the open
+   succeeded; only `cat`'s own `read()` failed, because dma_heap nodes
+   aren't meant to be read as a byte stream — expected, not a sign of
+   a permission problem), yet `rpicam-still` still failed with "Could
+   not open any dmaHeap device". The reason: that message comes from
+   `rpicam-apps`'s **own** `DmaHeap` helper class
+   (`core/dma_heaps.cpp`), separate from libcamera's internal
+   `DmaBufAllocator` — it opens the same dma_heap nodes `O_RDWR`, not
+   `O_RDONLY` like libcamera's own allocator does (confirmed against
+   `raspberrypi/libcamera`'s `dma_buf_allocator.cpp` for the latter,
+   `raspberrypi/rpicam-apps`'s `dma_heaps.cpp` for the former).
+   `CAP_DAC_READ_SEARCH` only bypasses reads, so it fixed libcamera's
+   path but not rpicam-apps's own one — and `CAP_DAC_OVERRIDE`, which
+   would cover both, is the capability Supervisor rejects (above). A
+   setuid-root binary sidesteps that entirely: it runs with euid 0,
+   which already has full DAC bypass in any container by default
+   (`CAP_DAC_OVERRIDE` is one of Docker's baseline capabilities, never
+   something that needs requesting through config.yaml's
+   `privileged:` list). `setcap`/`DAC_READ_SEARCH` are kept alongside
+   it as a fallback for libcamera's own path specifically, in case
+   setuid doesn't apply for some reason (e.g. a `nosuid` mount).
+
+`/dev/video*`/`/dev/media*` need `O_RDWR` too, but *do* have group
+bits (unlike `/dev/dma_heap/*`), so those are fixed the ordinary way
+instead: the first-run wrapper adds the `allsky` user to a group
+matching `/dev/video0`'s actual GID, read at container start (not
+hardcoded — confirmed this varies between Raspberry Pi OS
+versions/hosts), same as how install.sh itself adds its invoking user
+to the `video` group later in a normal (non-containerized) install.
 
 Allsky's own capture process (compiled from source by `install.sh`,
-not present at image-build time) may need the same `setcap` treatment
-once install gets far enough to reach it — not yet confirmed either
-way.
+not present at image-build time) does **not** need any of this
+itself: confirmed against upstream `AllskyTeam/allsky` source
+(`scripts/functions.sh` sets its camera command to `rpicam-still`,
+falling back to `libcamera-still`; the compiled `capture_RPi` binary's
+`takeOneExposure()` just shells out to that same command via
+`system()`/`exec()`) — it never touches `dma_heap` itself, so the
+Dockerfile-level fix above covers Allsky's nightly capture too, not
+just `install.sh`'s one-off probe.
 
 ## WebUI access
 
