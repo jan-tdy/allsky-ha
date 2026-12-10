@@ -5,9 +5,17 @@
 # "libcamera-still" only if "rpicam-still" isn't found at all, so this
 # exists purely for that fallback case; the real binary (if present) is
 # wherever the rpicam-apps-lite package installed it.
+# amd64 note: not installed there either — see rpicam-still's own comment
+# on this exact amd64/Codex-finding issue for the full reasoning.
 set -u
 
 REAL_BIN="/usr/bin/libcamera-still"
+
+if [ ! -x "${REAL_BIN}" ]; then
+    echo "libcamera-still: command not found" >&2
+    exit 127
+fi
+
 export LIBCAMERA_LOG_LEVELS="*:ERROR"
 
 "${REAL_BIN}" "$@" 2>&1 | grep -avE '^\[[0-9]+:[0-9]+:[0-9]+\.[0-9]+\] \[[0-9]+\][[:space:]]+(INFO|WARN)\b'

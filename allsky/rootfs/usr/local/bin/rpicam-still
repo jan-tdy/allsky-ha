@@ -60,9 +60,27 @@
 # stdout/stderr; the only other stdout content (e.g. a --metadata - JSON
 # block) is indented with a space, a brace or a quote, never a literal
 # '[' followed by a digit, so it never matches this pattern either way.
+#
+# amd64 note: rpicam-apps-lite (and this real binary) is only installed on
+# arm64 (see Dockerfile's "Raspberry Pi camera probe tools (arm64 only)"
+# block) — but this shim file itself is copied onto every architecture's
+# image by the Dockerfile's unconditional `COPY rootfs/ /`, since Docker
+# COPY has no per-arch conditional. On amd64, with no CSI camera involved
+# at all, REAL_BIN below never exists. Without this check, `command -v
+# rpicam-still` would still find THIS shim (it's a real, executable file)
+# and this add-on's own camera probe (allsky-ha-first-run.sh) would then
+# fail confusingly inside the shim instead of with a normal "command not
+# found" — see Codex review finding on PR #17. So: fail exactly the way a
+# real missing command would if REAL_BIN isn't there.
 set -u
 
 REAL_BIN="/usr/bin/rpicam-still"
+
+if [ ! -x "${REAL_BIN}" ]; then
+    echo "rpicam-still: command not found" >&2
+    exit 127
+fi
+
 export LIBCAMERA_LOG_LEVELS="*:ERROR"
 
 "${REAL_BIN}" "$@" 2>&1 | grep -avE '^\[[0-9]+:[0-9]+:[0-9]+\.[0-9]+\] \[[0-9]+\][[:space:]]+(INFO|WARN)\b'

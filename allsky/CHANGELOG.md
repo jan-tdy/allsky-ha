@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.13
+
+**Codex review finding on 0.5.12, fixed: don't let the camera shims fail
+confusingly on amd64 images.**
+
+The `rpicam-still`/`libcamera-still` shims added in 0.5.12 live in
+`rootfs/`, which the Dockerfile's `COPY rootfs/ /` copies onto every
+architecture's image unconditionally — but the real binaries they wrap
+(from the `rpicam-apps-lite` package) are only ever installed on arm64
+(see the Dockerfile's "Raspberry Pi camera probe tools (arm64 only)"
+block); amd64 has no CSI camera to probe at all. Before this fix, on an
+amd64 image `command -v rpicam-still` would still find the shim file
+itself (a real, executable file) and this add-on's own first-run camera
+probe would then fail *inside* the shim, trying to exec a
+`/usr/bin/rpicam-still` that was never installed — a confusing failure
+mode, not a normal "command not found".
+
+Both shims now check `[ -x "$REAL_BIN" ]` before doing anything else, and
+if it's missing, print a plain `command not found`-style message and
+exit 127, exactly as the shell itself would for a genuinely missing
+command. No behavior change on arm64, where the real binary is always
+present.
+
 ## 0.5.12
 
 **Root cause of the `capture_RPi` segfault, found and fixed — not a guess
