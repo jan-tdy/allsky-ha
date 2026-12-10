@@ -232,6 +232,41 @@ falling back to `libcamera-still`; the compiled `capture_RPi` binary's
 Dockerfile-level fix above covers Allsky's nightly capture too, not
 just `install.sh`'s one-off probe.
 
+With every `/dev` permission issue above actually fixed (confirmed on
+real Pi 5 hardware — a `getcap`'d `cat` could open `/dev/dma_heap/*` as
+the `allsky` user, and `rpicam-still` had zero permission/capability
+errors left even as root), `rpicam-still`/`libcamera-still` *still*
+reported `"No cameras available!"`, with no syscall error of any kind.
+`strace` showed `libcamera` never even calling `open()` on
+`/dev/media*` — not a permissions problem at all, since this happened
+identically as root.
+
+Root cause, found in upstream `libcamera`'s own source
+(`src/libcamera/device_enumerator_udev.cpp`): this build's device
+enumerator calls `udev_enumerate_add_match_is_initialized()` when
+scanning for candidate devices. That function only accepts a device
+that **udev's own database** (`/run/udev/data/cMAJOR:MINOR`) marks as
+initialized — and that database is written by a running `udevd`
+processing device events, not just by the device nodes existing in
+`/dev`. This container never ran `udevd` by default (confirmed:
+`/run/udev/data/` was entirely empty, every lookup there returned
+`ENOENT`), so no device was ever considered "initialized", and
+`libcamera`'s enumerator silently found zero candidate devices —
+regardless of `/dev` permissions, capabilities, or which user ran it.
+`media-ctl`/`v4l2-ctl` were never affected by this, because they call
+the Media Controller/V4L2 ioctls on the device nodes directly and
+don't consult udev's database at all — which is exactly why those two
+tools kept working throughout this entire investigation while
+`rpicam-still` didn't.
+
+Fixed (0.5.4) by installing the `udev` package and running a one-shot
+`udevd` + `udevadm trigger`/`settle` (a "coldplug") on every container
+start, in `allsky-ha-persist-init.sh` — the init step both
+`install.sh`'s camera probe and the long-running capture service
+depend on, so this always runs before anything camera-related does.
+Device nodes (and so this database) are fresh every container start,
+so this can't be a one-time fix the way `install.sh` itself is.
+
 ## WebUI access
 
 - **Ingress** (default): the add-on shows up in the Home Assistant
