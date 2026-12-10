@@ -1,5 +1,75 @@
 # Changelog
 
+## 0.5.12
+
+**Root cause of the `capture_RPi` segfault, found and fixed — not a guess
+this time, reproduced and verified offline against the real data from
+0.5.9/0.5.10's hardware logs before writing any code.**
+
+The exact chain, confirmed by re-running Allsky's own unmodified
+`scripts/utilities/getRPiCameraInfo.sh` AWK script against the real
+`rpicam-still` output captured on this add-on's own Pi 5 + IMX477:
+
+1. That script's `sed` preprocessing strips `[`, `]` and the first `:`
+   from every line before parsing, so it can read lines like
+   `0 : imx477 [4056x3040 ...]` as `0  imx477 4056x3040 ...`.
+2. Its AWK program then treats **any** resulting line starting with a
+   digit as a `--list-cameras` summary line, incrementing an internal
+   `number_of_cameras` counter once per match — with no other check.
+3. libcamera's own internal log lines are timestamped like
+   `[6:57:57.337763376] [569]  INFO Camera camera_manager.cpp:330 ...`.
+   After the same `sed` preprocessing strips their brackets and first
+   colon, **they also start with a digit** — so each one gets miscounted
+   as an extra, nonexistent camera too. The real hardware log had 13 such
+   INFO/WARN lines (from libcamera's "Camera", "RPI", "V4L2" and
+   "IPAProxy" categories) for a single real camera, pushing
+   `number_of_cameras` to 14 and making the script emit 13 bogus
+   placeholder `camera 1`..`camera 13` entries into Allsky's own
+   generated camera-info file, each with empty fields — exactly what the
+   real `connected_cameras.txt` pulled from the container showed.
+4. Allsky's C++ side (`src/ASI_functions.cpp`) parses that file into
+   fixed-size `MAX_CAMERAS == 10` arrays (`connectedCameras[]`, `aci[]`,
+   `RPiCameras[]`, `CCs[][]`) with **no bounds check** against that
+   limit. 14 entries into a 10-slot array is a real, unconditional
+   buffer overflow — not merely cosmetic — which is what actually
+   segfaulted `capture_RPi`, not the "Got bad ASI_BOOL/ASI_BAYER_PATTERN"
+   warnings themselves (those are just the parser's honest complaints
+   about the empty placeholder fields; harmless on their own, but a
+   telltale sign the overflow was about to happen).
+
+This fully explains the segfault's apparent randomness across container
+restarts too: the number of stray timestamped log lines libcamera emits
+on a given run isn't fixed, so whether the total crosses the 10-slot
+limit can vary run to run.
+
+Allsky's own code already tries to suppress exactly these lines, via
+`LIBCAMERA_LOG_LEVELS=ERROR,FATAL` (set in both
+`getRPiCameraInfo.sh` and `capture_RPi.cpp`) — but real hardware testing
+proved that doesn't work: the real captured log has those INFO/WARN
+lines present despite that export already running. (The documented,
+unambiguous libcamera syntax for "every category" is `*:ERROR`, not a
+bare `ERROR,FATAL` list — confirmed against libcamera's own
+`Documentation/environment_variables.rst` and
+`src/libcamera/base/log.cpp`.)
+
+- **New `rpicam-still`/`libcamera-still` shims** (same shadowing pattern
+  as the existing `whiptail`/`systemctl`/`udevadm` shims): they export
+  the corrected `LIBCAMERA_LOG_LEVELS=*:ERROR` as a first line of
+  defense, then exec the real binary and strip any INFO/WARN-severity
+  timestamped log line from its combined output as a second,
+  unconditional one — independent of whether the env var actually takes
+  effect on a given libcamera build. ERROR/FATAL-severity lines are
+  deliberately left alone (some callers, e.g.
+  `determineCommandToUse()`, scan this same output for specific error
+  text like "Device timeout detected").
+  Verified end-to-end offline: feeding the real captured hardware output
+  through this exact shim logic, then through Allsky's own unmodified
+  `sed`+AWK pipeline, now produces exactly one correct `camera 0` entry
+  and zero placeholder entries — the buffer overflow condition is gone.
+  This also quietens this add-on's own camera diagnostics block and
+  `install.sh`'s console output, which were showing the same noisy
+  INFO/WARN lines.
+
 ## 0.5.11
 
 **Revert 0.5.9's in-process install.sh retry — real hardware testing

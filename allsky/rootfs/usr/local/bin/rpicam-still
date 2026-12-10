@@ -1,0 +1,69 @@
+#!/bin/bash
+# Shim for rpicam-still, in /usr/local/bin which comes before /usr/bin on
+# Debian's default PATH, so it shadows the real binary (installed at
+# /usr/bin/rpicam-still by the rpicam-apps-lite package — see Dockerfile)
+# for every caller: install.sh's own camera detection
+# (scripts/utilities/getRPiCameraInfo.sh), this add-on's own first-run
+# camera probe (allsky-ha-first-run.sh), AND Allsky's own nightly capture
+# (capture_RPi.cpp shells out to this exact command for every image).
+#
+# Real Pi 5 + IMX477 hardware testing found a genuine, reproducible bug in
+# this exact chain: getRPiCameraInfo.sh's camera-info-generating AWK
+# script treats ANY line starting with a digit (after its own `sed`
+# preprocessing strips '[', ']' and the first ':' from each line) as a
+# "--list-cameras" summary line, incrementing its internal
+# `number_of_cameras` counter once per match. libcamera's own internal
+# log lines are normally timestamped like "[6:57:57.337763376] [569]
+# INFO Camera ...", and after that same sed preprocessing strips their
+# outer brackets and first colon, THEY ALSO start with a digit — so each
+# one is miscounted as an extra, nonexistent camera. With a single real
+# camera (number 0) this add-on's real hardware logs showed 13 such
+# stray INFO/WARN lines (from the "Camera", "RPI", "V4L2" and "IPAProxy"
+# categories), pushing number_of_cameras to 14 and producing 13 bogus
+# placeholder "camera 1".."camera 13" entries in Allsky's own generated
+# camera-info file. Allsky's C++ side (src/ASI_functions.cpp) then
+# writes each of those into fixed-size MAX_CAMERAS==10 arrays
+# (connectedCameras[], aci[], RPiCameras[], CCs[][]) with no bounds
+# check — a real buffer overflow for any count above 10, not just a
+# cosmetic issue, causing the "Got bad ASI_BOOL/ASI_BAYER_PATTERN value"
+# warnings AND the "Segmentation fault in capture_RPi" crash seen on
+# real hardware (reproduced and confirmed offline against the actual
+# captured data: removing these exact lines before the AWK script runs
+# makes it emit exactly one correct "camera 0" entry and nothing else).
+#
+# Allsky's own code already tries to suppress these same lines via
+# LIBCAMERA_LOG_LEVELS=ERROR,FATAL (set in both
+# scripts/utilities/getRPiCameraInfo.sh and src/capture_RPi.cpp) — but
+# real hardware testing showed that doesn't actually suppress them (the
+# documented, unambiguous libcamera syntax for "every category" is
+# "*:ERROR", not a bare "ERROR,FATAL" list — see libcamera's
+# Documentation/environment_variables.rst and
+# src/libcamera/base/log.cpp's Logger::parseLogLevels()/
+# findOrCreateCategory()). Rather than depend on getting an undocumented
+# edge case of that env var exactly right (and on every installed
+# libcamera build actually honoring it, which isn't guaranteed), this
+# shim does its own, independently-verified filtering: it execs the real
+# binary, but with its own LIBCAMERA_LOG_LEVELS also corrected to the
+# documented global-wildcard form as a first line of defense, AND
+# strips any output line matching libcamera's own
+# "[H:MM:SS.nnnnnnnnn] [pid] ..." log-timestamp format as a second,
+# unconditional one — so this is fixed regardless of whether the env
+# var actually takes effect on a given libcamera build.
+#
+# Only INFO/WARN severity is stripped, never ERROR/FATAL: a few callers
+# (e.g. scripts/functions.sh's determineCommandToUse()) scan this same
+# combined output for specific error text like "Device timeout detected",
+# and libcamera logs that through the same timestamped-line mechanism —
+# stripping by severity, not blindly by the timestamp prefix alone, keeps
+# that working. Safe to filter INFO/WARN unconditionally otherwise: real
+# image data goes to the file named after -o/--metadata, never to
+# stdout/stderr; the only other stdout content (e.g. a --metadata - JSON
+# block) is indented with a space, a brace or a quote, never a literal
+# '[' followed by a digit, so it never matches this pattern either way.
+set -u
+
+REAL_BIN="/usr/bin/rpicam-still"
+export LIBCAMERA_LOG_LEVELS="*:ERROR"
+
+"${REAL_BIN}" "$@" 2>&1 | grep -avE '^\[[0-9]+:[0-9]+:[0-9]+\.[0-9]+\] \[[0-9]+\][[:space:]]+(INFO|WARN)\b'
+exit "${PIPESTATUS[0]}"

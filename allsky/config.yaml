@@ -1,6 +1,6 @@
 ---
 name: "Allsky (unofficial)"
-version: "0.5.11"
+version: "0.5.12"
 slug: "allsky"
 description: >-
   Unofficial Home Assistant add-on wrapping the upstream AllskyTeam/allsky
