@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.5.5" \
+LABEL io.hass.version="0.5.6" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -36,6 +36,17 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # background processes instead of talking to a real systemd — see that
 # script's own comments for exactly how, and its documented limitations.
 #
+# `build-essential`/`pkg-config`: real Pi 5 hardware testing (0.5.5) found
+# install.sh's `make -C src` step (which compiles Allsky's own
+# capture_RPi/capture_ZWO/etc. binaries, see src/Makefile) failing with
+# "make: command not found" — this image's base (debian:bookworm-slim)
+# doesn't ship a compiler toolchain by default, unlike Raspberry Pi OS,
+# which install.sh assumes. src/Makefile also shells out to `pkg-config`
+# to get libusb/opencv compile flags.
+# `procps`: install.sh's swap-size calculation (installUpgradeFunctions.sh)
+# uses `free`, which isn't in this base image either; without it, install.sh
+# still proceeds (falls back to a default swap size) but the real one goes
+# uncalculated.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         sudo \
         git \
@@ -52,6 +63,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         usbutils \
         v4l-utils \
         libcap2-bin \
+        build-essential \
+        pkg-config \
+        procps \
     && sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen \
     && locale-gen \
     && apt-get clean \
