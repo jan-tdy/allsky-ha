@@ -4,8 +4,8 @@
 # those depend on. Despite the filename, it now does two unrelated
 # things, both needed before anything camera-related runs:
 #
-# 1. Brings up a one-shot udevd + coldplug so libcamera's device
-#    enumerator can find CSI cameras at all (see the block below).
+# 1. Seeds a minimal udev database so libcamera's device enumerator can
+#    find CSI cameras at all (see the block below).
 # 2. Makes sure the live Allsky tree (${ALLSKY_LIVE_DIR}, normally
 #    /home/allsky/allsky) is a symlink into /data/allsky — Home
 #    Assistant Supervisor's persistent per-add-on storage — instead of
@@ -30,38 +30,39 @@ set -euo pipefail
 # (device_enumerator_udev.cpp): this build's device enumerator calls
 # `udev_enumerate_add_match_is_initialized()`, which only accepts a
 # device that udev's own database (/run/udev/data/cMAJOR:MINOR) marks as
-# initialized — and that database is written by a running udevd
-# processing device events, not just by the sysfs nodes existing. This
-# container never runs udevd by default, so that database is always
-# empty, and libcamera finds zero cameras regardless of permissions or
-# capabilities (media-ctl/v4l2-ctl are unaffected because they talk to
-# the device nodes directly and don't consult udev's database at all).
+# initialized (media-ctl/v4l2-ctl are unaffected because they talk to the
+# device nodes directly and don't consult udev's database at all).
 #
-# Fix: do a one-shot udevd + coldplug on every container start, before
-# anything camera-related runs (install.sh's probe and the long-running
-# capture service both depend on this, which is why it lives here in the
-# init step both of them depend on, not in allsky-ha-first-run.sh).
-# Device nodes are fresh every container start, so this can't be
-# skipped after the first run the way the Allsky install itself can.
-UDEVD=""
-for candidate in /lib/systemd/systemd-udevd /usr/lib/systemd/systemd-udevd \
-                  /sbin/udevd /lib/udev/udevd /usr/lib/udev/udevd; do
-    if [ -x "${candidate}" ]; then
-        UDEVD="${candidate}"
-        break
-    fi
+# 0.5.4 tried to satisfy this by running a one-shot udevd + `udevadm
+# trigger` coldplug. That turned out to be unreliable in this container:
+# `udevadm trigger` re-triggers kernel uevents by writing to each
+# device's /sys/.../uevent attribute, and this add-on only requests
+# specific capabilities (privileged: [...] in config.yaml), not
+# full_access: true — which is the only HA Supervisor option that maps
+# to real Docker --privileged. Without it, Docker mounts /sys read-only
+# at the VFS level, a restriction no capability (not even running as
+# root) bypasses, so that write would fail with EROFS and the whole
+# coldplug would silently no-op behind the `|| echo WARNING` fallback.
+#
+# 0.5.5 fix, confirmed against systemd's own source
+# (src/libsystemd/sd-device/device-private.c): the "is_initialized"
+# check a device gets is set the moment its db file is successfully
+# read, and a missing db file is the only thing that counts as "not
+# initialized" (device_has_db() is a plain access(path, F_OK) check) —
+# the file's *contents* don't matter for this gate. So instead of
+# needing a running udevd and a /sys write, we just create an empty
+# database file for every media/video4linux device node that already
+# exists in /dev. /run is a tmpfs, always writable regardless of /sys's
+# mount mode, so this needs no udevd, no udevadm, and no capability
+# this add-on doesn't already have.
+mkdir -p /run/udev/data
+for devnode in /dev/media[0-9]* /dev/video[0-9]* /dev/v4l-subdev[0-9]*; do
+    [ -c "${devnode}" ] || continue
+    maj_hex="$(stat -c '%t' "${devnode}")"
+    min_hex="$(stat -c '%T' "${devnode}")"
+    dbfile="/run/udev/data/c$((16#${maj_hex})):$((16#${min_hex}))"
+    [ -e "${dbfile}" ] || : > "${dbfile}"
 done
-if [ -n "${UDEVD}" ]; then
-    mkdir -p /run/udev
-    if "${UDEVD}" --daemon; then
-        udevadm trigger --action=add || echo "[allsky-ha] WARNING: udevadm trigger failed." >&2
-        udevadm settle --timeout=10 || echo "[allsky-ha] WARNING: udevadm settle timed out." >&2
-    else
-        echo "[allsky-ha] WARNING: ${UDEVD} --daemon failed to start; libcamera-based CSI camera detection will likely fail (see DOCS.md's 'Device access' section)." >&2
-    fi
-else
-    echo "[allsky-ha] WARNING: no udevd binary found; libcamera-based CSI camera detection will likely fail (see DOCS.md's 'Device access' section)." >&2
-fi
 
 DATA_DIR="/data/allsky"
 IMAGE_SEED="/home/allsky/allsky-image-seed"
