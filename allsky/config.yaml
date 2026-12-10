@@ -1,6 +1,6 @@
 ---
 name: "Allsky (unofficial)"
-version: "0.5.2"
+version: "0.5.3"
 slug: "allsky"
 description: >-
   Unofficial Home Assistant add-on wrapping the upstream AllskyTeam/allsky
@@ -42,14 +42,21 @@ full_access: true
 # https://github.com/home-assistant/supervisor/blob/main/supervisor/docker/const.py
 # — caught by Codex's review on PR #8 after those versions had already
 # merged) and would have refused to install/update this add-on
-# entirely. DAC_READ_SEARCH *is* on that list, and it's sufficient here
-# because libcamera's DmaBufAllocator opens these dma_heap nodes
+# entirely. DAC_READ_SEARCH *is* on that list, and 0.5.2 used it alone
+# for libcamera's own DmaBufAllocator, which opens dma_heap nodes
 # O_RDONLY (confirmed against raspberrypi/libcamera's
-# dma_buf_allocator.cpp), and DAC_READ_SEARCH bypasses read (not write)
-# permission checks on any file regardless of its owner/mode. See the
-# Dockerfile's `setcap` comment. /dev/video*/dev/media* need O_RDWR
-# instead, which this capability doesn't cover — those are fixed
-# separately, by group membership, in the first-run wrapper.
+# dma_buf_allocator.cpp) — DAC_READ_SEARCH bypasses read (not write)
+# permission checks, which that path needs. Real hardware testing
+# confirmed that part works. But rpicam-apps itself (not libcamera) has
+# its own separate DmaHeap helper that opens the same nodes O_RDWR
+# (confirmed against raspberrypi/rpicam-apps's dma_heaps.cpp) — write
+# permission bypass needs DAC_OVERRIDE, which (as above) Supervisor
+# won't accept. 0.5.3 fixes that part a different way, with `chmod u+s`
+# on the camera binaries in the Dockerfile instead of a capability —
+# see its comment there for the full chain. DAC_READ_SEARCH is kept
+# here as a fallback for libcamera's own path specifically, in case
+# setuid doesn't apply for some reason. /dev/video*/dev/media* need
+# their own fix (group membership), in the first-run wrapper.
 privileged:
   - SYS_ADMIN
   - SYS_RESOURCE

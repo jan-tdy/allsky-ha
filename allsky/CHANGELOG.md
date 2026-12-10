@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.5.3
+
+- **Fix the real-hardware follow-up to 0.5.2.** Real Pi 5 + IMX477
+  testing confirmed `DAC_READ_SEARCH` alone (0.5.2) was correct but
+  incomplete: a `getcap`'d test copy of `cat` proved the "allsky" user
+  could now genuinely `open()` `/dev/dma_heap/*` (permission check
+  passed; the only failure left was `cat`'s own `read()`, which
+  `dma_heap` nodes don't support — expected, not a bug). Yet
+  `rpicam-still`/`libcamera-still` still failed with "Could not open
+  any dmaHeap device".
+- Root cause: that message comes from `rpicam-apps`'s **own** `DmaHeap`
+  helper class (`core/dma_heaps.cpp`), which is separate from
+  libcamera's internal `DmaBufAllocator` and opens the same dma_heap
+  nodes `O_RDWR`, not `O_RDONLY`. `DAC_READ_SEARCH` only bypasses read
+  permission checks, so it fixed libcamera's own path but not this one.
+  `DAC_OVERRIDE` would cover both read and write, but (per 0.5.2) HA
+  Supervisor doesn't accept that capability at all.
+- Fix: `chmod u+s` (setuid root) on the same camera binaries the
+  Dockerfile already `setcap`s. A setuid-root process gets euid 0,
+  which already has full DAC bypass in any container by default
+  (`CAP_DAC_OVERRIDE` is one of Docker's baseline capabilities, not
+  something that needs requesting via config.yaml's `privileged:`
+  list) — sidesteps Supervisor's capability allowlist entirely.
+  `DAC_READ_SEARCH`/`setcap` are kept as a fallback for libcamera's own
+  path specifically.
+- Confirmed (against upstream `AllskyTeam/allsky` source) this also
+  covers Allsky's actual nightly capture, not just `install.sh`'s
+  one-off probe: `scripts/functions.sh` sets Allsky's camera command to
+  `rpicam-still` (falling back to `libcamera-still`), and the compiled
+  `capture_RPi` binary just shells out to that same command — it never
+  touches `dma_heap` itself, so no separate fix is needed for it.
+
 ## 0.5.2
 
 - **Fix a bug introduced in 0.5.0 that would have blocked this add-on
