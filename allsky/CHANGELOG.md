@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.10
+
+Real Pi 5 + IMX477 hardware testing (on 0.5.9) got past the camera
+segfault entirely — confirming the race-condition retry fix works — and
+hit a new, unrelated, clearer failure right after:
+`/data/allsky/bin/capture_RPi: error while loading shared libraries:
+libopencv_imgcodecs.so.406: cannot open shared object file`.
+
+- **Install OpenCV/libusb runtime dev packages (`libopencv-dev`,
+  `libusb-dev`, `libusb-1.0-0-dev`) directly in the image**, instead of
+  relying on install.sh's own `install_dependencies()` step to apt-get
+  them at run time. That step's own apt install happens fine the first
+  time, but it breaks across a container recreate: the compiled
+  `capture_RPi` binary and install.sh's "dependencies already installed"
+  status both live on `/data/allsky` (persistent), while apt-installed
+  packages land in the container's writable root filesystem (NOT
+  persistent) — so on a fresh container, install.sh sees its saved
+  status, skips reinstalling them, and the already-compiled binary then
+  fails to even start. Same fix pattern as `build-essential`/`pkg-config`
+  (0.5.6): bake the packages into the image so they're always present.
+- Also install `liblgpio-dev` (Raspberry-Pi-specific GPIO library,
+  packaged only in `archive.raspberrypi.com`, same repo already added for
+  `rpicam-apps-lite`) for the same reason — it's one of install.sh's own
+  `run_aptGet` dependencies for the compile step too.
+
 ## 0.5.9
 
 Real Pi 5 + HQ camera (IMX477) hardware testing hit a new failure:
