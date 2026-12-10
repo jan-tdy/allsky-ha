@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.5.9
+
+Real Pi 5 + HQ camera (IMX477) hardware testing hit a new failure:
+`capture_RPi` segfaulting (`RET=139`) while install.sh was "Setting up
+WebUI options and default settings for RPi cameras" — right after
+install.sh's own earlier camera-detection probe (`get_connected_cameras()`)
+had just opened and closed that same CSI camera. That's a known class of
+race on the Pi's CSI/ISP hardware (opening it again too soon after a
+close), not a logic bug in any of our scripts or in Allsky's own
+(unmodified) code — and it fits the evidence: simply restarting the
+add-on and letting install.sh run again from scratch got further on each
+attempt, consistent with a transient, not permanent, failure.
+
+- **Automatically retry `install.sh` in-process, up to 3 attempts with a
+  15s pause between them**, instead of requiring the add-on to be
+  restarted by hand for every attempt. `install.sh` is explicitly
+  designed to be safely re-run until it finishes (it already relies on
+  this for its own "Pi needs a reboot" checkpoint on a fresh install —
+  see the comment in `allsky-ha-first-run.sh`), so retrying it inside the
+  same container boot is no different from what manually restarting the
+  add-on was already doing, just without the manual step.
+
 ## 0.5.8
 
 A systematic read-through of `install.sh` and its helper scripts (not
