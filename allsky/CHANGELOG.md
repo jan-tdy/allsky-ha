@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.5.11
+
+**Revert 0.5.9's in-process install.sh retry — real hardware testing
+showed it made things worse, not better.**
+
+0.5.9 added an automatic 3-attempt retry loop around `install.sh` here,
+on the theory that a `capture_RPi` segfault was a transient CSI-camera
+open/close race that a fresh `install.sh` run would recover from, the
+same way manually restarting the add-on repeatedly had appeared to.
+
+Real Pi 5 + IMX477 testing on 0.5.10 disproved that: the segfault still
+happened on attempt 1, and attempts 2 and 3 (retried in-process, 15s
+apart) came back *worse* — "No connected cameras were detected" — a
+failure mode that had never happened on an actual container restart.
+In-process retry evidently leaves the CSI/libcamera stack in a worse
+state than a full container restart does; it was a wrong guess that
+should have been verified against real hardware before shipping, and it
+made every failed install show 3 escalating errors instead of 1.
+
+Back to a single `install.sh` attempt per container start — same
+recovery as before 0.5.9 (restart the add-on), while the actual
+`capture_RPi` segfault (still unexplained) gets diagnosed properly from
+real data instead of another guess.
+
 ## 0.5.10
 
 Real Pi 5 + IMX477 hardware testing (on 0.5.9) got past the camera
