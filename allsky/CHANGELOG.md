@@ -1,5 +1,122 @@
 # Changelog
 
+## 0.5.13
+
+**Codex review finding on 0.5.12, fixed: don't let the camera shims fail
+confusingly on amd64 images.**
+
+The `rpicam-still`/`libcamera-still` shims added in 0.5.12 live in
+`rootfs/`, which the Dockerfile's `COPY rootfs/ /` copies onto every
+architecture's image unconditionally — but the real binaries they wrap
+(from the `rpicam-apps-lite` package) are only ever installed on arm64
+(see the Dockerfile's "Raspberry Pi camera probe tools (arm64 only)"
+block); amd64 has no CSI camera to probe at all. Before this fix, on an
+amd64 image `command -v rpicam-still` would still find the shim file
+itself (a real, executable file) and this add-on's own first-run camera
+probe would then fail *inside* the shim, trying to exec a
+`/usr/bin/rpicam-still` that was never installed — a confusing failure
+mode, not a normal "command not found".
+
+Both shims now check `[ -x "$REAL_BIN" ]` before doing anything else, and
+if it's missing, print a plain `command not found`-style message and
+exit 127, exactly as the shell itself would for a genuinely missing
+command. No behavior change on arm64, where the real binary is always
+present.
+
+## 0.5.12
+
+**Root cause of the `capture_RPi` segfault, found and fixed — not a guess
+this time, reproduced and verified offline against the real data from
+0.5.9/0.5.10's hardware logs before writing any code.**
+
+The exact chain, confirmed by re-running Allsky's own unmodified
+`scripts/utilities/getRPiCameraInfo.sh` AWK script against the real
+`rpicam-still` output captured on this add-on's own Pi 5 + IMX477:
+
+1. That script's `sed` preprocessing strips `[`, `]` and the first `:`
+   from every line before parsing, so it can read lines like
+   `0 : imx477 [4056x3040 ...]` as `0  imx477 4056x3040 ...`.
+2. Its AWK program then treats **any** resulting line starting with a
+   digit as a `--list-cameras` summary line, incrementing an internal
+   `number_of_cameras` counter once per match — with no other check.
+3. libcamera's own internal log lines are timestamped like
+   `[6:57:57.337763376] [569]  INFO Camera camera_manager.cpp:330 ...`.
+   After the same `sed` preprocessing strips their brackets and first
+   colon, **they also start with a digit** — so each one gets miscounted
+   as an extra, nonexistent camera too. The real hardware log had 13 such
+   INFO/WARN lines (from libcamera's "Camera", "RPI", "V4L2" and
+   "IPAProxy" categories) for a single real camera, pushing
+   `number_of_cameras` to 14 and making the script emit 13 bogus
+   placeholder `camera 1`..`camera 13` entries into Allsky's own
+   generated camera-info file, each with empty fields — exactly what the
+   real `connected_cameras.txt` pulled from the container showed.
+4. Allsky's C++ side (`src/ASI_functions.cpp`) parses that file into
+   fixed-size `MAX_CAMERAS == 10` arrays (`connectedCameras[]`, `aci[]`,
+   `RPiCameras[]`, `CCs[][]`) with **no bounds check** against that
+   limit. 14 entries into a 10-slot array is a real, unconditional
+   buffer overflow — not merely cosmetic — which is what actually
+   segfaulted `capture_RPi`, not the "Got bad ASI_BOOL/ASI_BAYER_PATTERN"
+   warnings themselves (those are just the parser's honest complaints
+   about the empty placeholder fields; harmless on their own, but a
+   telltale sign the overflow was about to happen).
+
+This fully explains the segfault's apparent randomness across container
+restarts too: the number of stray timestamped log lines libcamera emits
+on a given run isn't fixed, so whether the total crosses the 10-slot
+limit can vary run to run.
+
+Allsky's own code already tries to suppress exactly these lines, via
+`LIBCAMERA_LOG_LEVELS=ERROR,FATAL` (set in both
+`getRPiCameraInfo.sh` and `capture_RPi.cpp`) — but real hardware testing
+proved that doesn't work: the real captured log has those INFO/WARN
+lines present despite that export already running. (The documented,
+unambiguous libcamera syntax for "every category" is `*:ERROR`, not a
+bare `ERROR,FATAL` list — confirmed against libcamera's own
+`Documentation/environment_variables.rst` and
+`src/libcamera/base/log.cpp`.)
+
+- **New `rpicam-still`/`libcamera-still` shims** (same shadowing pattern
+  as the existing `whiptail`/`systemctl`/`udevadm` shims): they export
+  the corrected `LIBCAMERA_LOG_LEVELS=*:ERROR` as a first line of
+  defense, then exec the real binary and strip any INFO/WARN-severity
+  timestamped log line from its combined output as a second,
+  unconditional one — independent of whether the env var actually takes
+  effect on a given libcamera build. ERROR/FATAL-severity lines are
+  deliberately left alone (some callers, e.g.
+  `determineCommandToUse()`, scan this same output for specific error
+  text like "Device timeout detected").
+  Verified end-to-end offline: feeding the real captured hardware output
+  through this exact shim logic, then through Allsky's own unmodified
+  `sed`+AWK pipeline, now produces exactly one correct `camera 0` entry
+  and zero placeholder entries — the buffer overflow condition is gone.
+  This also quietens this add-on's own camera diagnostics block and
+  `install.sh`'s console output, which were showing the same noisy
+  INFO/WARN lines.
+
+## 0.5.11
+
+**Revert 0.5.9's in-process install.sh retry — real hardware testing
+showed it made things worse, not better.**
+
+0.5.9 added an automatic 3-attempt retry loop around `install.sh` here,
+on the theory that a `capture_RPi` segfault was a transient CSI-camera
+open/close race that a fresh `install.sh` run would recover from, the
+same way manually restarting the add-on repeatedly had appeared to.
+
+Real Pi 5 + IMX477 testing on 0.5.10 disproved that: the segfault still
+happened on attempt 1, and attempts 2 and 3 (retried in-process, 15s
+apart) came back *worse* — "No connected cameras were detected" — a
+failure mode that had never happened on an actual container restart.
+In-process retry evidently leaves the CSI/libcamera stack in a worse
+state than a full container restart does; it was a wrong guess that
+should have been verified against real hardware before shipping, and it
+made every failed install show 3 escalating errors instead of 1.
+
+Back to a single `install.sh` attempt per container start — same
+recovery as before 0.5.9 (restart the add-on), while the actual
+`capture_RPi` segfault (still unexplained) gets diagnosed properly from
+real data instead of another guess.
+
 ## 0.5.10
 
 Real Pi 5 + IMX477 hardware testing (on 0.5.9) got past the camera
