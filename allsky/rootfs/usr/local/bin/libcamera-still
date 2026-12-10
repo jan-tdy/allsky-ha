@@ -16,7 +16,11 @@ if [ ! -x "${REAL_BIN}" ]; then
     exit 127
 fi
 
+# 0.5.14 fix: rpicam-apps colorizes verbose severity labels with ANSI
+# escape codes even when piped (confirmed on real hardware, see
+# rpicam-still's own comment) — strip them before the severity match.
 export LIBCAMERA_LOG_LEVELS="*:ERROR"
 
-"${REAL_BIN}" "$@" 2>&1 | grep -avE '^\[[0-9]+:[0-9]+:[0-9]+\.[0-9]+\] \[[0-9]+\][[:space:]]+(INFO|WARN)\b'
+"${REAL_BIN}" "$@" 2>&1 | sed -u 's/\x1b\[[0-9;]*m//g' | \
+    grep -avE '^\[[0-9]+:[0-9]+:[0-9]+\.[0-9]+\] \[[0-9]+\][[:space:]]+(INFO|WARN)\b'
 exit "${PIPESTATUS[0]}"

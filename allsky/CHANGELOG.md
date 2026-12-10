@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.5.14
+
+**0.5.12's segfault fix didn't actually fix anything on real hardware —
+found and fixed properly this time, with the real cause confirmed by
+`od -c` on the actual bytes, not by offline simulation on reconstructed
+sample text.**
+
+0.5.12 added a filter inside the `rpicam-still`/`libcamera-still` shims
+meant to strip libcamera's own INFO/WARN log lines (which Allsky's
+`getRPiCameraInfo.sh` + its AWK parser miscount as extra, nonexistent
+cameras — see 0.5.12's changelog entry for the full mechanism; that
+diagnosis itself was and still is correct). But on real Pi 5 hardware,
+the exact same segfault happened again on 0.5.13, identically.
+
+Root cause of *that*: `rpicam-still --verbose` colorizes its severity
+labels with ANSI escape codes, even though its output is piped (not a
+terminal) in this context. A real captured line is:
+
+```
+[3:19:53.990025775] [192]  ␛[1;32mINFO ␛[1;37mCamera ␛[1;34mcamera_manager.cpp:330 ...
+```
+
+(confirmed with `od -c` on the actual bytes — "INFO" is preceded by an
+`ESC[1;32m` sequence, not the plain whitespace the filter's regex
+expected right after `[pid]`). So the severity filter added in 0.5.12
+never matched a single real line — it was a complete no-op on actual
+hardware, despite passing cleanly in this add-on's own offline
+verification (which used manually-reconstructed, uncolored sample
+text — a blind spot in that verification, not a flaw in the underlying
+diagnosis). The stray INFO/WARN lines kept reaching
+`getRPiCameraInfo.sh` unfiltered, `connected_cameras.txt` kept getting
+bogus placeholder "camera 1".."camera N" entries exactly as before, and
+`capture_RPi` kept segfaulting from the same `MAX_CAMERAS=10` buffer
+overflow.
+
+Fix: both shims now strip ANSI CSI escape sequences
+(`sed 's/\x1b\[[0-9;]*m//g'`) from the combined output *before* the
+severity match, unconditionally, so the filter works regardless of
+whether the real binary colorizes its output. Verified directly against
+the actual colorized bytes captured from real hardware (not
+reconstructed text) before pushing.
+
 ## 0.5.13
 
 **Codex review finding on 0.5.12, fixed: don't let the camera shims fail
