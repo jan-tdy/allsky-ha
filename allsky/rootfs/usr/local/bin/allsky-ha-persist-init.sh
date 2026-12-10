@@ -36,13 +36,16 @@ set -euo pipefail
 # 0.5.4 tried to satisfy this by running a one-shot udevd + `udevadm
 # trigger` coldplug. That turned out to be unreliable in this container:
 # `udevadm trigger` re-triggers kernel uevents by writing to each
-# device's /sys/.../uevent attribute, and this add-on only requests
-# specific capabilities (privileged: [...] in config.yaml), not
-# full_access: true — which is the only HA Supervisor option that maps
-# to real Docker --privileged. Without it, Docker mounts /sys read-only
-# at the VFS level, a restriction no capability (not even running as
-# root) bypasses, so that write would fail with EROFS and the whole
-# coldplug would silently no-op behind the `|| echo WARNING` fallback.
+# device's /sys/.../uevent attribute, and HA Supervisor never runs an
+# app in Docker's real --privileged mode, full_access: true (which this
+# add-on does set) included — confirmed in Supervisor's own
+# documentation (contributors.home-assistant.io's Nov 2026 "fewer
+# default capabilities" post: "the Supervisor never runs an app in
+# Docker's privileged mode, and full_access only widens device
+# access"). So /sys stays read-only here regardless of any capability
+# or full_access setting this add-on could request, and that write
+# would fail with EROFS — silently no-op'd behind the
+# `|| echo WARNING` fallback.
 #
 # 0.5.5 fix, confirmed against systemd's own source
 # (src/libsystemd/sd-device/device-private.c): the "is_initialized"

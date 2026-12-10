@@ -264,13 +264,14 @@ one-shot `udevd` + `udevadm trigger`/`settle` (a "coldplug") in
 `allsky-ha-persist-init.sh`. A post-merge review correctly flagged that
 this likely doesn't work in this container: `udevadm trigger` asks the
 kernel to replay a device's "add" event by writing to its
-`/sys/.../uevent` attribute, and this add-on requests specific
-capabilities (`privileged: [...]` in `config.yaml`), not
-`full_access: true` — the only HA Supervisor setting that maps to real
-Docker `--privileged`. Without it, Docker mounts `/sys` read-only at
-the VFS level, which no capability (root included) bypasses, so that
-write would fail with `EROFS` and the whole coldplug would silently
-no-op behind its own `|| echo WARNING` fallback.
+`/sys/.../uevent` attribute — and HA Supervisor never runs an app in
+Docker's real `--privileged` mode, `full_access: true` (which this
+add-on does set, for camera/device passthrough) included. Per
+Supervisor's own documentation: "the Supervisor never runs an app in
+Docker's privileged mode, and full_access only widens device access."
+So `/sys` stays read-only here regardless of any capability setting
+this add-on could request, and that write would fail with `EROFS`,
+silently no-op'd behind the coldplug's own `|| echo WARNING` fallback.
 
 Fixed properly in 0.5.5, confirmed against systemd's own source
 (`src/libsystemd/sd-device/device-private.c`): the `is_initialized`

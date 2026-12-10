@@ -5,14 +5,15 @@
 - **Fix 0.5.4's udev coldplug not actually working in this container.**
   A post-merge review (Codex, on PR #12) correctly pointed out that
   `udevadm trigger` writes to each device's `/sys/.../uevent` attribute
-  to ask the kernel to replay its "add" event, and this add-on requests
-  specific capabilities (`privileged: [...]` in `config.yaml`), not
-  `full_access: true` — the only HA Supervisor setting that maps to real
-  Docker `--privileged`. Without it, Docker mounts `/sys` read-only at
-  the VFS level, which no capability (root included) bypasses, so that
-  write would fail with `EROFS` and 0.5.4's coldplug would silently
-  no-op behind its own `|| echo WARNING` fallback — leaving the udev
-  database empty and camera detection still broken.
+  to ask the kernel to replay its "add" event — and HA Supervisor never
+  runs an app in Docker's real `--privileged` mode, `full_access: true`
+  (which this add-on does set) included (confirmed in Supervisor's own
+  docs: "the Supervisor never runs an app in Docker's privileged mode,
+  and full_access only widens device access"). So `/sys` stays
+  read-only here regardless of any capability setting, and that write
+  would fail with `EROFS`, silently no-op'd behind 0.5.4's own
+  `|| echo WARNING` fallback — leaving the udev database empty and
+  camera detection still broken.
 - Fix, confirmed against systemd's own source
   (`src/libsystemd/sd-device/device-private.c`): the `is_initialized`
   check libcamera relies on is set the moment a device's udev database
