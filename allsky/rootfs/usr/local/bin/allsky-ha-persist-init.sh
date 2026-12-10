@@ -67,6 +67,19 @@ for devnode in /dev/media[0-9]* /dev/video[0-9]* /dev/v4l-subdev[0-9]*; do
     [ -e "${dbfile}" ] || : > "${dbfile}"
 done
 
+# --- /etc/hosts entry for our own hostname ----------------------------------
+# Real Pi 5 hardware logs showed "sudo: unable to resolve host <name>:
+# No address associated with hostname" on every sudo call throughout
+# install.sh. Harmless (sudo still runs the command either way — it's
+# just trying to resolve the hostname for its own logging/PAM checks),
+# but noisy. Docker sets the container's hostname itself; nothing adds
+# a matching /etc/hosts entry, so add one (the usual Debian convention)
+# if it's missing.
+CURRENT_HOSTNAME="$(hostname)"
+if ! grep -q "[[:space:]]${CURRENT_HOSTNAME}$" /etc/hosts 2>/dev/null; then
+    echo "127.0.1.1	${CURRENT_HOSTNAME}" >> /etc/hosts || true
+fi
+
 DATA_DIR="/data/allsky"
 IMAGE_SEED="/home/allsky/allsky-image-seed"
 LIVE_DIR="/home/allsky/allsky"

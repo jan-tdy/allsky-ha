@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.5.6" \
+LABEL io.hass.version="0.5.8" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -205,6 +205,7 @@ USER root
 COPY rootfs/ /
 RUN chmod +x /usr/local/bin/whiptail \
              /usr/local/bin/systemctl \
+             /usr/local/bin/udevadm \
              /usr/local/bin/allsky-ha-options.sh \
              /usr/local/bin/allsky-ha-persist-init.sh \
              /usr/local/bin/allsky-ha-first-run.sh \

@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.5.8
+
+A systematic read-through of `install.sh` and its helper scripts (not
+triggered by a new hardware failure this time) found and fixed two more
+rough edges before the next hardware test, instead of one at a time:
+
+- **Fix `rm: cannot remove '/tmp/allsky-ha-camera-probe.jpg':
+  Operation not permitted`** seen in earlier logs (harmless, but
+  noisy). `rpicam-still` is setuid root (0.5.3), so the probe file it
+  creates is root-owned; `allsky-ha-first-run.sh` runs as the
+  unprivileged `allsky` user, and `/tmp`'s sticky bit means only the
+  owner (or root) can unlink a file there. Now removed with `sudo rm -f`.
+- **Fix the repeated `sudo: unable to resolve host <name>: No address
+  associated with hostname`** warning on every `sudo` call throughout
+  `install.sh` (harmless — sudo still ran the command either way).
+  Docker sets the container's hostname but adds no matching `/etc/hosts`
+  entry; `allsky-ha-persist-init.sh` now adds one (the usual Debian
+  `127.0.1.1 <hostname>` convention) if missing.
+
+## 0.5.7
+
+- **Fix `install.sh`'s `make install` failing** with "make install
+  failed" / "Failed to send reload request: No such file or directory",
+  found on real Pi 5 hardware right after 0.5.6 fixed the compile step.
+  Allsky's own `config_repo/Makefile` `install` target (upstream,
+  unmodified) unconditionally runs `udevadm control -R` then
+  `udevadm trigger` after installing a udev rule for ZWO/ASI USB
+  cameras, to make a running `udevd` pick it up immediately. This
+  container never runs a real `udevd` (0.5.5 replaced that with
+  populating `/run/udev/data` directly — see that version's entry), so
+  `udevadm` fails outright, and that Makefile rule has no failure
+  handling around it, aborting the whole install.
+- Fix: a `udevadm` shim (`rootfs/usr/local/bin/udevadm`, same pattern as
+  the existing `systemctl`/`whiptail` shims) that no-ops successfully
+  for every subcommand instead of calling through to the real binary —
+  nothing in this container ever has a real `udevd` to signal anyway.
+
 ## 0.5.6
 
 - **Camera detection confirmed working on real Pi 5 + IMX477 hardware**
