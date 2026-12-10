@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.6
+
+- **Camera detection confirmed working on real Pi 5 + IMX477 hardware**
+  after 0.5.5's udev fix (`rpicam-still --list-cameras` and
+  `install.sh`'s own probe both found the camera, and a real capture
+  succeeded — "Still capture image received").
+- **Fix `install.sh`'s `make -C src` step failing with
+  "make: command not found".** This image's base
+  (`debian:bookworm-slim`) doesn't ship a compiler toolchain by
+  default, unlike Raspberry Pi OS, which `install.sh` assumes when it
+  compiles Allsky's own `capture_RPi`/`capture_ZWO`/etc. binaries
+  (`src/Makefile`). Added `build-essential` (make, g++, binutils) and
+  `pkg-config` (which `src/Makefile` shells out to for libusb/opencv
+  compile flags) to the Dockerfile.
+- Also added `procps`, for the `free` command `install.sh`'s swap-size
+  calculation uses — missing before, it silently fell back to a
+  default swap size instead of a calculated one (non-fatal, but now
+  fixed properly).
+
 ## 0.5.5
 
 - **Fix 0.5.4's udev coldplug not actually working in this container.**
