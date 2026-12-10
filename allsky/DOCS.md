@@ -259,13 +259,31 @@ don't consult udev's database at all — which is exactly why those two
 tools kept working throughout this entire investigation while
 `rpicam-still` didn't.
 
-Fixed (0.5.4) by installing the `udev` package and running a one-shot
-`udevd` + `udevadm trigger`/`settle` (a "coldplug") on every container
-start, in `allsky-ha-persist-init.sh` — the init step both
-`install.sh`'s camera probe and the long-running capture service
-depend on, so this always runs before anything camera-related does.
-Device nodes (and so this database) are fresh every container start,
-so this can't be a one-time fix the way `install.sh` itself is.
+0.5.4 tried to fix this by installing the `udev` package and running a
+one-shot `udevd` + `udevadm trigger`/`settle` (a "coldplug") in
+`allsky-ha-persist-init.sh`. A post-merge review correctly flagged that
+this likely doesn't work in this container: `udevadm trigger` asks the
+kernel to replay a device's "add" event by writing to its
+`/sys/.../uevent` attribute — and HA Supervisor never runs an app in
+Docker's real `--privileged` mode, `full_access: true` (which this
+add-on does set, for camera/device passthrough) included. Per
+Supervisor's own documentation: "the Supervisor never runs an app in
+Docker's privileged mode, and full_access only widens device access."
+So `/sys` stays read-only here regardless of any capability setting
+this add-on could request, and that write would fail with `EROFS`,
+silently no-op'd behind the coldplug's own `|| echo WARNING` fallback.
+
+Fixed properly in 0.5.5, confirmed against systemd's own source
+(`src/libsystemd/sd-device/device-private.c`): the `is_initialized`
+check is set the moment a device's udev database file is successfully
+read, and a *missing* file is the only thing that counts as "not
+initialized" — its contents don't matter. So `allsky-ha-persist-init.sh`
+no longer runs `udevd`/`udevadm` at all; it just creates an empty
+`/run/udev/data/cMAJOR:MINOR` for every `/dev/media*`, `/dev/video*`
+and `/dev/v4l-subdev*` node already present on every container start.
+`/run` is a tmpfs, always writable regardless of `/sys`'s mount mode,
+so this needs no extra capability and no `udev` package (dropped from
+the Dockerfile).
 
 ## WebUI access
 

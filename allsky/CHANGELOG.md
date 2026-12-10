@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.5
+
+- **Fix 0.5.4's udev coldplug not actually working in this container.**
+  A post-merge review (Codex, on PR #12) correctly pointed out that
+  `udevadm trigger` writes to each device's `/sys/.../uevent` attribute
+  to ask the kernel to replay its "add" event — and HA Supervisor never
+  runs an app in Docker's real `--privileged` mode, `full_access: true`
+  (which this add-on does set) included (confirmed in Supervisor's own
+  docs: "the Supervisor never runs an app in Docker's privileged mode,
+  and full_access only widens device access"). So `/sys` stays
+  read-only here regardless of any capability setting, and that write
+  would fail with `EROFS`, silently no-op'd behind 0.5.4's own
+  `|| echo WARNING` fallback — leaving the udev database empty and
+  camera detection still broken.
+- Fix, confirmed against systemd's own source
+  (`src/libsystemd/sd-device/device-private.c`): the `is_initialized`
+  check libcamera relies on is set the moment a device's udev database
+  file is successfully read, and a *missing* file is the only thing
+  that counts as "not initialized" — the file's contents don't matter.
+  So instead of running `udevd` and writing to `/sys`,
+  `allsky-ha-persist-init.sh` now just creates an empty
+  `/run/udev/data/cMAJOR:MINOR` for every `/dev/media*`, `/dev/video*`
+  and `/dev/v4l-subdev*` node already present. `/run` is a tmpfs,
+  always writable regardless of `/sys`'s mount mode, so this needs no
+  `udevd`, no `udevadm`, and no extra capability. The `udev` package
+  added in 0.5.4 is no longer needed and has been dropped from the
+  Dockerfile.
+
 ## 0.5.4
 
 - **Fix the actual remaining cause of "No cameras available!"** on real
