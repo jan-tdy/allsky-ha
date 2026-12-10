@@ -1,0 +1,28 @@
+#!/bin/bash
+# Stand-in for udevadm. There is no real udevd running in this container
+# (see allsky-ha-persist-init.sh's own comment: this add-on populates
+# /run/udev/data directly instead, which is what libcamera's enumerator
+# actually needs — running udevd would additionally need a /sys write
+# that this container can't make, see that script's comment for the
+# full chain).
+#
+# Real Pi 5 hardware testing (0.5.6) found Allsky's own
+# config_repo/Makefile 'install' target (upstream, unmodified — installs
+# a udev rule for ZWO/ASI USB cameras) unconditionally running
+# `udevadm control -R` then `udevadm trigger` after writing that rule,
+# to make a running udevd pick it up immediately. With no udevd to talk
+# to, the real udevadm fails outright ("Failed to send reload request:
+# No such file or directory"), and since that Makefile rule has no
+# failure handling around it, the whole `make install` — and so
+# install.sh itself — aborted.
+#
+# Since nothing here ever has a real udevd to signal, this script just
+# no-ops (successfully) for every subcommand instead of calling through
+# to the real binary. The one case this doesn't need to worry about:
+# ZWO/USB camera hotplug after the rule is installed — but that already
+# isn't handled by this architecture (no running udevd to react to
+# hotplug events at all), a separate, pre-existing limitation, not one
+# this script introduces.
+set -u
+echo "[udevadm-shim] ignoring 'udevadm $*' (no real udevd running in this container)." >&2
+exit 0
