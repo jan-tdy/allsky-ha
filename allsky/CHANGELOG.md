@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.5.4
+
+- **Fix the actual remaining cause of "No cameras available!"** on real
+  Pi 5 + IMX477 hardware, after 0.5.3's fix confirmed to work (via a
+  `getcap`'d `cat` and, separately, root-level testing showing zero
+  dma_heap/permission errors left at all). The real kernel-level media
+  graph was always correct (`dmesg`/`media-ctl -p` showed `imx477`
+  correctly bound, `rp1-cfe` and `pispbe` media devices present with
+  every entity `libcamera`'s `rpi/pisp` pipeline handler requires), yet
+  `rpicam-still`/`libcamera-still` still found zero cameras, with no
+  related syscall error at all — confirmed via `strace` that
+  `libcamera` never even calls `open()` on `/dev/media*`, as root or as
+  the `allsky` user.
+- Root cause, found in upstream `libcamera`'s own source
+  (`device_enumerator_udev.cpp`): this build's device enumerator calls
+  `udev_enumerate_add_match_is_initialized()`, which only accepts a
+  device udev's own database (`/run/udev/data/cMAJOR:MINOR`) marks as
+  initialized — written by a running `udevd` processing device events,
+  not just by the device nodes existing in `/dev`. This container never
+  ran `udevd`, so that database was always empty, and `libcamera` found
+  zero cameras regardless of permissions or capabilities.
+  `media-ctl`/`v4l2-ctl` were unaffected by this because they talk to
+  device nodes directly and never consult udev's database.
+- Fix: install the `udev` package, and run a one-shot `udevd` +
+  `udevadm trigger`/`settle` (coldplug) on every container start, in
+  `allsky-ha-persist-init.sh` (the init step both `install.sh`'s probe
+  and the long-running capture service depend on) — before anything
+  camera-related runs.
+
 ## 0.5.3
 
 - **Fix the real-hardware follow-up to 0.5.2.** Real Pi 5 + IMX477

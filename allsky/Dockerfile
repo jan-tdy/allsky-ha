@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.5.3" \
+LABEL io.hass.version="0.5.4" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -35,6 +35,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # install.sh's own `systemctl start/enable/...` calls manage plain
 # background processes instead of talking to a real systemd — see that
 # script's own comments for exactly how, and its documented limitations.
+#
+# `udev` (the package, not a running daemon by default here) is needed
+# for libcamera's CSI camera detection specifically — see
+# allsky-ha-persist-init.sh's own comment, which runs a one-shot udevd +
+# udevadm trigger/settle on every container start to populate the udev
+# database libcamera's enumerator requires.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         sudo \
         git \
@@ -51,6 +57,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         usbutils \
         v4l-utils \
         libcap2-bin \
+        udev \
     && sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen \
     && locale-gen \
     && apt-get clean \
