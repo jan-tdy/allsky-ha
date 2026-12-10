@@ -146,58 +146,77 @@ fi
 
 echo "[allsky-ha] Launching upstream install.sh (unattended via whiptail shim)."
 install_rc=0
-# install.sh's own output also goes into this attempt-only file (as well
-# as $LOG, via the script-wide `exec` redirection above), so the status
-# scan right below can look at just THIS run — $LOG accumulates across
-# every container start and is never truncated, so scanning it directly
-# would let a stale failure from an earlier boot fail a later, genuinely
-# successful run.
-RUN_LOG="$(mktemp /tmp/allsky-ha-install-run.XXXXXX)"
-./install.sh 2>&1 | tee -a "$RUN_LOG"
-install_rc="${PIPESTATUS[0]}"
+# install.sh is explicitly designed to be re-run until it finishes (see the
+# STATUS_NO_FINISH_REBOOT comment below) — so far that re-run only ever
+# happened by the user restarting the whole add-on by hand. Real Pi 5
+# hardware testing found a `capture_RPi` segfault (RET=139) while saving
+# camera capabilities right after install.sh's own earlier camera-detection
+# probe had just opened and closed the same CSI camera — a classic
+# open-right-after-close race on the Pi's CSI/ISP hardware, not a logic
+# bug: re-running install.sh from scratch (i.e. exactly what manually
+# restarting the add-on did) made it get further each time, consistent
+# with a transient, not permanent, failure. So retry in-process here,
+# a bounded number of times, instead of making the user restart the whole
+# container by hand for every attempt.
+INSTALL_MAX_ATTEMPTS=3
+attempt=1
+while :; do
+    [ "$attempt" -gt 1 ] && echo "[allsky-ha] Retrying install.sh (attempt ${attempt}/${INSTALL_MAX_ATTEMPTS})..."
 
-# install.sh can exit 0 ("success") while having actually stopped early —
-# e.g. STATUS_NO_REBOOT when it declines its own locale-change reboot
-# prompt, or STATUS_NOT_CONTINUE if a menu got cancelled — without having
-# run web-server setup, dependency installs, or the compile step. Exit
-# code alone can't tell these apart from a genuine full install, so also
-# scan this attempt's own output for its status text.
-#
-# STATUS_NO_FINISH_REBOOT ("but the Pi needs a reboot") is its own case,
-# and on a FRESH install it's the NORMAL path, not an edge case: upstream
-# only clears its REBOOT_NEEDED flag on an in-place upgrade from a recent
-# prior version (is_reboot_needed()), so a first-ever install always
-# reaches do_done() with REBOOT_NEEDED still "true" and exits 0 here
-# *before* install.sh ever starts Allsky's capture. Retrying (next
-# container start) is what actually finishes it: on that second run,
-# install.sh's handle_prior_installation() sees the saved
-# STATUS_NO_FINISH_REBOOT status and shows a different, one-time
-# "have you already performed those steps?" dialog, which the whiptail
-# shim now answers "Yes" to (see that script) — THAT run calls
-# install.sh's own start_Allsky and marks the install complete. So this
-# status must also be treated as "not finished yet" here, the same as
-# the other two.
-if [ "$install_rc" -eq 0 ] && grep -qiE \
-        'elected not to reboot|none selected|must reboot|desired locale not found|the Pi needs a reboot' \
-        "$RUN_LOG"; then
-    echo "[allsky-ha] ERROR: install.sh exited 0 but its own output shows it stopped early"
-    echo "[allsky-ha] (declined reboot / cancelled menu / needs-reboot checkpoint), not finished."
-    echo "[allsky-ha] Treating as a failure so the next container start can finish it."
-    install_rc=1
-fi
-rm -f "$RUN_LOG"
+    # install.sh's own output also goes into this attempt-only file (as
+    # well as $LOG, via the script-wide `exec` redirection above), so the
+    # status scan right below can look at just THIS attempt — $LOG
+    # accumulates across every container start/attempt and is never
+    # truncated, so scanning it directly would let a stale failure from an
+    # earlier attempt/boot fail a later, genuinely successful run.
+    RUN_LOG="$(mktemp /tmp/allsky-ha-install-run.XXXXXX)"
+    ./install.sh 2>&1 | tee -a "$RUN_LOG"
+    install_rc="${PIPESTATUS[0]}"
+
+    # install.sh can exit 0 ("success") while having actually stopped early —
+    # e.g. STATUS_NO_REBOOT when it declines its own locale-change reboot
+    # prompt, or STATUS_NOT_CONTINUE if a menu got cancelled — without having
+    # run web-server setup, dependency installs, or the compile step. Exit
+    # code alone can't tell these apart from a genuine full install, so also
+    # scan this attempt's own output for its status text.
+    #
+    # STATUS_NO_FINISH_REBOOT ("but the Pi needs a reboot") is its own case,
+    # and on a FRESH install it's the NORMAL path, not an edge case: upstream
+    # only clears its REBOOT_NEEDED flag on an in-place upgrade from a recent
+    # prior version (is_reboot_needed()), so a first-ever install always
+    # reaches do_done() with REBOOT_NEEDED still "true" and exits 0 here
+    # *before* install.sh ever starts Allsky's capture. Re-running is what
+    # actually finishes it: on that next run, install.sh's
+    # handle_prior_installation() sees the saved STATUS_NO_FINISH_REBOOT
+    # status and shows a different, one-time "have you already performed
+    # those steps?" dialog, which the whiptail shim now answers "Yes" to
+    # (see that script) — THAT run calls install.sh's own start_Allsky and
+    # marks the install complete. So this status must also be treated as
+    # "not finished yet" here, the same as the other two — and the retry
+    # loop below now handles that re-run itself, in-process.
+    if [ "$install_rc" -eq 0 ] && grep -qiE \
+            'elected not to reboot|none selected|must reboot|desired locale not found|the Pi needs a reboot' \
+            "$RUN_LOG"; then
+        echo "[allsky-ha] install.sh exited 0 but its own output shows it stopped early"
+        echo "[allsky-ha] (declined reboot / cancelled menu / needs-reboot checkpoint), not finished."
+        install_rc=1
+    fi
+    rm -f "$RUN_LOG"
+
+    [ "$install_rc" -eq 0 ] && break
+    [ "$attempt" -ge "$INSTALL_MAX_ATTEMPTS" ] && break
+    attempt=$((attempt + 1))
+    sleep 15
+done
 
 if [ "$install_rc" -eq 0 ]; then
     echo "[allsky-ha] install.sh finished successfully."
     date > "$MARKER"
 else
     rc="$install_rc"
-    echo "[allsky-ha] ERROR: install.sh did not complete (status ${rc})."
+    echo "[allsky-ha] ERROR: install.sh did not complete after ${INSTALL_MAX_ATTEMPTS} attempts (status ${rc})."
     echo "[allsky-ha] If no camera is attached/detected, this is expected: install.sh"
     echo "[allsky-ha] refuses to continue without one. Attach a camera and restart the add-on."
-    echo "[allsky-ha] If the log above instead shows 'the Pi needs a reboot', that's also"
-    echo "[allsky-ha] expected on a fresh install (see the comment above this check) — just"
-    echo "[allsky-ha] restart the add-on once more to let install.sh finish on its next run."
     echo "[allsky-ha] No marker file written, so this will retry on next container start."
     echo "[allsky-ha] You can also run it by hand: 'ha addons terminal allsky' or 'docker exec -it addon_local_allsky bash', then re-run as the allsky user:"
     echo "[allsky-ha]   su - allsky -c 'cd ${ALLSKY_HOME} && ALLSKY_HA_UNATTENDED=1 ./install.sh'"

@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.5.8" \
+LABEL io.hass.version="0.5.10" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -47,6 +47,21 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # uses `free`, which isn't in this base image either; without it, install.sh
 # still proceeds (falls back to a default swap size) but the real one goes
 # uncalculated.
+# `libopencv-dev`/`libusb-dev`/`libusb-1.0-0-dev`: install.sh's own
+# install_dependencies() step (installUpgradeFunctions.sh) apt-get installs
+# these itself at RUN time (not build time) so capture_RPi/capture_ZWO can
+# compile against them. That's fine the first time, but real Pi 5 hardware
+# testing (0.5.9) found it breaks across a container recreate: the compiled
+# binary and install.sh's own "dependencies already installed" status both
+# live on /data/allsky (persistent), while apt-installed packages land in
+# the container's writable root filesystem (NOT persistent) — so after a
+# fresh container, install.sh sees its saved status and skips reinstalling
+# them, but the actual .so files are gone, and the already-compiled
+# capture_RPi then fails at *run* time with "error while loading shared
+# libraries: libopencv_imgcodecs.so.406: cannot open shared object file".
+# Baking them into the image itself (same fix pattern as build-essential/
+# pkg-config above) means they're always present, independent of
+# install.sh's own install/skip bookkeeping.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         sudo \
         git \
@@ -66,6 +81,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
         pkg-config \
         procps \
+        libopencv-dev \
+        libusb-dev \
+        libusb-1.0-0-dev \
     && sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen \
     && locale-gen \
     && apt-get clean \
@@ -123,7 +141,7 @@ RUN set -eux; \
         echo "deb [signed-by=/usr/share/keyrings/raspberrypi-archive-keyring.gpg] http://archive.raspberrypi.com/debian/ bookworm main" \
             > /etc/apt/sources.list.d/raspi.list; \
         apt-get update; \
-        apt-get install -y --no-install-recommends rpicam-apps-lite; \
+        apt-get install -y --no-install-recommends rpicam-apps-lite liblgpio-dev; \
         apt-get clean; \
         rm -rf /var/lib/apt/lists/*; \
         for bin in rpicam-still rpicam-vid rpicam-jpeg rpicam-hello \
