@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.25
+
+**0.5.23 fixed missing CSS/JS under Ingress, but saving Settings then
+gave "404: Not Found" — the same Ingress sub-path problem, in HTTP
+redirects this time, not page content.**
+
+Confirmed on real hardware after a Settings save. Allsky's own
+`redirect()` helper (`html/includes/functions.php`) sends the browser's
+*next* request to a root-relative URL too, two different ways:
+
+- a plain `Location: /index.php?...` HTTP header (normal 302, or the
+  AJAX "custom 278" variant) — the 0.5.23 fix only rewrote HTML body
+  content, never touched HTTP headers, so this still broke under
+  Ingress exactly like the CSS/JS did.
+- a JSON body `{"redirect": "/index.php?...", "message": ...}` (the
+  AJAX `useJsonForAjax` variant, which Allsky's own JavaScript reads
+  and navigates to directly) — invisible to the HTML-only rewrite,
+  since its `Content-Type` is `application/json`.
+
+Both are now rewritten too, from the same prepend script, each scoped
+narrowly: the `Location` header only when it's genuinely root-relative
+(never touches an already-absolute or protocol-relative URL), and the
+JSON case only rewrites the specific `redirect` field — any other JSON
+API response (`execute.php` and friends) is left completely untouched.
+Verified the JSON-rewrite logic directly (including that a `message`
+field that happens to contain a path-like string is correctly left
+alone).
+
 ## 0.5.24
 
 **Made `allsky-ha-watchdog`'s auto-restart optional.**
