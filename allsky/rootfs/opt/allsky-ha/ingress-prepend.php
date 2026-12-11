@@ -47,12 +47,17 @@ if ($ingress_path !== '') {
         }
 
         // href="/..., src="/..., action="/... -> prefixed with the
-        // Ingress path. The negative lookahead excludes a second
-        // leading slash, so a protocol-relative URL
-        // (href="//example.com/...") is left alone.
+        // Ingress path. Matches both double- and single-quoted
+        // attributes: index.php emits some action links single-quoted
+        // (href='/execute.php?...'), which a double-quote-only pattern
+        // would miss, leaving those specific links rooted at Home
+        // Assistant instead of the add-on (Codex review finding on
+        // PR #23). The negative lookahead excludes a second leading
+        // slash, so a protocol-relative URL (href="//example.com/...")
+        // is left alone, for either quote style.
         return preg_replace(
-            '/\b(href|src|action)="\/(?!\/)/',
-            '$1="' . $ingress_path . '/',
+            '/\b(href|src|action)=(["\'])\/(?!\/)/',
+            '$1=$2' . $ingress_path . '/',
             $html
         );
     });
