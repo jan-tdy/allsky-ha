@@ -39,6 +39,23 @@ LOG="/var/log/allsky-ha-first-run.log"
 
 exec > >(tee -a "$LOG") 2>&1
 
+source /usr/local/bin/allsky-ha-options.sh
+
+# 0.5.19: export LANG here already, BEFORE the "ensure core services"
+# block below (not just in the "locale" section further down, which
+# only runs on a fresh install and anyway runs AFTER that block). Real
+# hardware testing found lighttpd failing to (re)start on every boot
+# after the very first with "Undefined env variable: LANG" / a config
+# parser error: Allsky's own lighttpd.conf.repo template has
+# `"LANG" => env.LANG` in its setenv.add-environment block, and lighttpd
+# reads that from ITS OWN process environment at start time — if LANG
+# isn't exported yet when we enable/start lighttpd below, this always
+# fails, every single boot (this add-on's own first-run script, not a
+# one-off issue with how the bug was manually reproduced over `docker
+# exec`). Doesn't need full locale generation (further down) first,
+# just the plain env var set to a non-empty value.
+export LANG="${ALLSKY_HA_LOCALE}"
+
 # 0.5.17: explicitly (re-)enable and start the core services on EVERY
 # boot, not just once. History: install.sh itself is the only thing
 # that ever calls `systemctl enable` on lighttpd/php-fpm/rsyslog/
@@ -77,6 +94,51 @@ if [ -d "${ALLSKY_HOME}/config_repo" ]; then
     sudo /usr/local/bin/systemctl daemon-reload 2>&1 | sed "s/^/[allsky-ha]   /"
 fi
 
+# 0.5.19: same story, different file — Allsky's own lighttpd vhost
+# config (create_lighttpd_config_file() in installUpgradeFunctions.sh)
+# is ALSO written straight to /etc/lighttpd/lighttpd.conf by install.sh,
+# ALSO only once. Without this, lighttpd starts (0.5.17/0.5.18) but
+# serves Debian's own placeholder page, not Allsky's WebUI — confirmed
+# on real hardware. Regenerate it here too, every boot, from the exact
+# same repo template and substitutions install.sh itself uses (all of
+# these are fixed for this add-on's own layout, nothing install.sh-run-
+# specific). Safe before install.sh has ever run (the template is part
+# of the image seed); this only overwrites lighttpd's OWN config file,
+# nothing camera- or settings-related.
+REPO_LIGHTTPD_FILE="${ALLSKY_HOME}/config_repo/lighttpd.conf.repo"
+if [ -f "${REPO_LIGHTTPD_FILE}" ]; then
+    echo "[allsky-ha] Re-installing Allsky's lighttpd vhost config (idempotent)."
+    ALLSKY_WEBUI="${ALLSKY_HOME}/html"
+    ALLSKY_WEBSERVER_OWNER="www-data"
+    ALLSKY_WEBSERVER_GROUP="www-data"
+    ALLSKY_CURRENT_DIR="${ALLSKY_HOME}/tmp/current_images"
+    ALLSKY_IMAGES="${ALLSKY_HOME}/images"
+    ALLSKY_WEBSITE="${ALLSKY_WEBUI}/allsky"
+    ALLSKY_WEB_LOGS="${ALLSKY_HOME}/config/logs/weblogs"
+    ALLSKY_DOCUMENTATION="${ALLSKY_WEBUI}/docs"
+    ALLSKY_OVERLAY="${ALLSKY_HOME}/config/overlay"
+    ALLSKY_MY_OVERLAY_TEMPLATES="${ALLSKY_OVERLAY}/myTemplates"
+    LIGHTTPD_TMP="$(mktemp /tmp/lighttpd.conf.XXXXXX)"
+    sed \
+        -e "s;XX_ALLSKY_WEBUI_XX;${ALLSKY_WEBUI};g" \
+        -e "s;XX_ALLSKY_WEBSERVER_OWNER_XX;${ALLSKY_WEBSERVER_OWNER};g" \
+        -e "s;XX_ALLSKY_WEBSERVER_GROUP_XX;${ALLSKY_WEBSERVER_GROUP};g" \
+        -e "s;XX_ALLSKY_HOME_XX;${ALLSKY_HOME};g" \
+        -e "s;XX_ALLSKY_CURRENT_DIR_XX;${ALLSKY_CURRENT_DIR};g" \
+        -e "s;XX_ALLSKY_IMAGES_XX;${ALLSKY_IMAGES};g" \
+        -e "s;XX_ALLSKY_WEBSITE_XX;${ALLSKY_WEBSITE};g" \
+        -e "s;XX_ALLSKY_WEB_LOGS_XX;${ALLSKY_WEB_LOGS};g" \
+        -e "s;XX_ALLSKY_DOCUMENTATION_XX;${ALLSKY_DOCUMENTATION};g" \
+        -e "s;XX_ALLSKY_OVERLAY_XX;${ALLSKY_OVERLAY};g" \
+        -e "s;XX_ALLSKY_MY_OVERLAY_TEMPLATES_XX;${ALLSKY_MY_OVERLAY_TEMPLATES};g" \
+            "${REPO_LIGHTTPD_FILE}" > "${LIGHTTPD_TMP}"
+    echo "# Allsky changes" >> "${LIGHTTPD_TMP}"
+    sudo install -m 0644 "${LIGHTTPD_TMP}" /etc/lighttpd/lighttpd.conf
+    rm -f "${LIGHTTPD_TMP}"
+    sudo lighty-disable-mod fastcgi-php >/dev/null 2>&1
+    sudo lighty-enable-mod fastcgi-php-fpm >/dev/null 2>&1
+fi
+
 echo "[allsky-ha] Ensuring core services (lighttpd, php-fpm, rsyslog, avahi-daemon, allsky, allskyperiodic, allskyserver) are enabled and running."
 for svc in lighttpd.service php8.2-fpm.service rsyslog.service avahi-daemon.service \
            allsky.service allskyperiodic.service allskyserver.service; do
@@ -87,8 +149,6 @@ if [ -f "$MARKER" ]; then
     echo "[allsky-ha] Allsky already installed (marker ${MARKER} present); skipping first-run install."
     exit 0
 fi
-
-source /usr/local/bin/allsky-ha-options.sh
 
 echo "[allsky-ha] Starting unattended first-run install."
 echo "[allsky-ha] hostname=${ALLSKY_HA_HOSTNAME} locale=${ALLSKY_HA_LOCALE} camera_type=${ALLSKY_HA_CAMERA_TYPE} timezone=${ALLSKY_HA_TIMEZONE:-<unset>}"

@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.5.19
+
+**Every service finally starts (0.5.17/0.5.18), but the WebUI showed
+Debian's lighttpd placeholder page, not Allsky — and fixing that
+exposed an ordering bug in 0.5.17's own fix.**
+
+Two things, found on real hardware:
+
+1. Allsky's own lighttpd vhost config (`create_lighttpd_config_file()`
+   in `installUpgradeFunctions.sh`) is written straight to
+   `/etc/lighttpd/lighttpd.conf` by `install.sh`, once — the exact same
+   non-persistence problem as the systemd units (0.5.17) and apt
+   packages (0.5.16), just a different file. Without it, lighttpd
+   starts fine but serves Debian's own default site.
+2. Regenerating that file (same fix pattern: redo it every boot, from
+   the same repo template and fixed substitutions install.sh itself
+   uses) uncovered a second, real bug: lighttpd failed to (re)start
+   with "Undefined env variable: LANG" / a config parse error, on
+   *every* boot — not just while debugging manually. Allsky's own
+   `lighttpd.conf.repo` template has `"LANG" => env.LANG` in its
+   `setenv.add-environment` block, which lighttpd reads from its own
+   process environment at start time. 0.5.17's "ensure core services"
+   block ran *before* this add-on's own locale/`LANG` export (which
+   only happened later, inside the once-only fresh-install branch) — so
+   lighttpd never had `LANG` set when this script (re)started it.
+
+Fix: export `LANG` right after reading this add-on's own options,
+before anything that enables or starts a service, on every boot — and
+regenerate Allsky's own lighttpd vhost config the same way the systemd
+units already get regenerated.
+
 ## 0.5.18
 
 **0.5.17 got lighttpd/php-fpm enabled and running, but Allsky's own
