@@ -28,7 +28,27 @@ set -u
 UNIT_DIRS=(/etc/systemd/system /lib/systemd/system /usr/lib/systemd/system)
 STATE_DIR="/run/allsky-ha-services"
 LOG_DIR="/var/log/allsky-ha-services"
-ENABLED_DIR="/etc/allsky-ha-enabled.d"
+# PERSISTENT (under /data, which survives a container recreate — see
+# allsky-ha-persist-init.sh), not /etc: real Pi 5 hardware testing
+# (0.5.17) found that once install.sh's own one-time run (which is what
+# calls `systemctl enable` on lighttpd/php-fpm/rsyslog/allsky in the
+# first place) completed and this add-on's own persistent
+# .ha-install-complete marker existed, allsky-ha-first-run.sh never ran
+# install.sh again on a later container recreate — so even with 0.5.16's
+# fix (baking the packages themselves into the image), nothing ever
+# called `systemctl enable` on them again, and the "enabled" bookkeeping
+# that told allsky-ha-watchdog.sh what to auto-start was ALSO being
+# thrown away every container recreate (same non-persistence bug as
+# 0.5.9/0.5.16, just for this directory instead of apt packages): a
+# brand new container always started with zero enabled markers and
+# install.sh never ran again to recreate them, so lighttpd/php-fpm never
+# started even though they were correctly installed. Moving this
+# directory under /data fixes it the same way 0.5.16 fixed the package
+# install itself: once a service is enabled here, it survives every
+# future container recreate, and allsky-ha-watchdog.sh's existing
+# every-10-seconds "start anything enabled that isn't running" loop
+# (unchanged) picks it back up on every boot from then on.
+ENABLED_DIR="/data/allsky-ha-enabled.d"
 mkdir -p "$STATE_DIR" "$LOG_DIR" "$ENABLED_DIR"
 
 normalize_name() {

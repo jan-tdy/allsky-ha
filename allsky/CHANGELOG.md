@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.5.17
+
+**0.5.16 baked the needed packages into the image, but the WebUI still
+didn't start — because the "enable" step, and the generated systemd
+unit files themselves, are a separate non-persistence problem from the
+packages.**
+
+Confirmed on real hardware, after 0.5.16: `lighttpd`/`php8.2-fpm` were
+genuinely installed (`dpkg -l` showed them), but `systemctl status`
+reported both `inactive`, and manually trying `systemctl start
+lighttpd.service` worked — because nothing had ever called `systemctl
+enable` on this container. `install.sh` is the only thing that ever
+calls `enable`, and it only runs once (gated by this add-on's own
+persistent `.ha-install-complete` marker) — on every boot after the
+very first, it's skipped entirely, so `enable` is never called again.
+On top of that, the "enabled" bookkeeping itself
+(`/etc/allsky-ha-enabled.d/`, read by `allsky-ha-watchdog.sh`) lived
+under `/etc`, which is just as non-persistent as the apt packages were.
+
+Two fixes:
+
+1. Moved the "enabled" bookkeeping to `/data/allsky-ha-enabled.d`
+   (persistent), in both the `systemctl` shim and the watchdog script.
+2. `allsky-ha-first-run.sh` now explicitly `enable --now`s the core
+   services (`lighttpd`, `php8.2-fpm`, `rsyslog`, `avahi-daemon`,
+   `allsky`, `allskyperiodic`, `allskyserver`) on **every** boot,
+   unconditionally, not just as a side effect of install.sh's one-time
+   run — and, before that, re-runs `config_repo`'s own `make install`
+   (idempotent) every boot too, since that's what actually writes the
+   `allsky*.service` unit files, the udev rule, and the logrotate/rsyslog
+   config in the first place, and those have the exact same
+   non-persistence problem as everything else in this history (they
+   live under `/etc`, not `/data`).
+
 ## 0.5.16
 
 **Install finished successfully for the first time on real hardware (no
