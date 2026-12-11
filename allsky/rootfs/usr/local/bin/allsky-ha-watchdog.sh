@@ -17,7 +17,15 @@
 # no reason to serialize behind it).
 set -u
 
-ENABLED_DIR="/etc/allsky-ha-enabled.d"
+# PERSISTENT (under /data) — must match the systemctl shim's own
+# ENABLED_DIR exactly. See that script's comment (0.5.17) for why this
+# moved out of /etc: real hardware testing found services correctly
+# baked into the image (0.5.16) still never started, because the
+# "enabled" bookkeeping this loop reads was being thrown away on every
+# container recreate and install.sh (the only thing that ever calls
+# `systemctl enable`) never runs a second time once this add-on's own
+# persistent install-complete marker exists.
+ENABLED_DIR="/data/allsky-ha-enabled.d"
 CHECK_INTERVAL=10
 
 mkdir -p "$ENABLED_DIR"

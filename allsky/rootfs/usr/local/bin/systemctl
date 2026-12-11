@@ -28,7 +28,27 @@ set -u
 UNIT_DIRS=(/etc/systemd/system /lib/systemd/system /usr/lib/systemd/system)
 STATE_DIR="/run/allsky-ha-services"
 LOG_DIR="/var/log/allsky-ha-services"
-ENABLED_DIR="/etc/allsky-ha-enabled.d"
+# PERSISTENT (under /data, which survives a container recreate — see
+# allsky-ha-persist-init.sh), not /etc: real Pi 5 hardware testing
+# (0.5.17) found that once install.sh's own one-time run (which is what
+# calls `systemctl enable` on lighttpd/php-fpm/rsyslog/allsky in the
+# first place) completed and this add-on's own persistent
+# .ha-install-complete marker existed, allsky-ha-first-run.sh never ran
+# install.sh again on a later container recreate — so even with 0.5.16's
+# fix (baking the packages themselves into the image), nothing ever
+# called `systemctl enable` on them again, and the "enabled" bookkeeping
+# that told allsky-ha-watchdog.sh what to auto-start was ALSO being
+# thrown away every container recreate (same non-persistence bug as
+# 0.5.9/0.5.16, just for this directory instead of apt packages): a
+# brand new container always started with zero enabled markers and
+# install.sh never ran again to recreate them, so lighttpd/php-fpm never
+# started even though they were correctly installed. Moving this
+# directory under /data fixes it the same way 0.5.16 fixed the package
+# install itself: once a service is enabled here, it survives every
+# future container recreate, and allsky-ha-watchdog.sh's existing
+# every-10-seconds "start anything enabled that isn't running" loop
+# (unchanged) picks it back up on every boot from then on.
+ENABLED_DIR="/data/allsky-ha-enabled.d"
 mkdir -p "$STATE_DIR" "$LOG_DIR" "$ENABLED_DIR"
 
 normalize_name() {
@@ -116,7 +136,25 @@ run_as() {
         cd "$workdir" 2>/dev/null || true
     fi
     if [ -n "$user" ] && [ "$user" != "root" ]; then
-        exec su -s /bin/sh -c "exec \"\$@\"" "$user" -- "$@"
+        # 0.5.18 fix: `su`'s own argument parsing treats the "--" right
+        # after the username as ITS OWN option terminator, not as an
+        # argument passed through to the invoked shell (unlike a plain
+        # `sh -c ... -- ARGS`, where "--" becomes $0 for the new shell).
+        # So the first real argument after "--" here (always "sh", from
+        # do_start's own `run_as ... -- sh -c "$exec_start"` call)
+        # silently became $0 and dropped out of "$@" inside the `-c`
+        # script, "-c" became $1, and `exec "$@"` ran `exec -c
+        # "$exec_start"` — failing with "exec: -c: not found" for every
+        # unit with an explicit User= (confirmed on real hardware:
+        # lighttpd/php-fpm have no User=, so they never hit this branch
+        # and worked fine; Allsky's own allsky/allskyperiodic/
+        # allskyserver units all set User=allsky, so capture never
+        # started). Reproduced and verified the fix directly against
+        # real `su` in this sandbox before pushing: an extra dummy
+        # placeholder ("_") right after "--" absorbs su's own $0 slot,
+        # so "$@" inside the `-c` script now correctly holds the whole
+        # real command ("sh" "-c" "$exec_start").
+        exec su -s /bin/sh -c "exec \"\$@\"" "$user" -- _ "$@"
     else
         exec "$@"
     fi

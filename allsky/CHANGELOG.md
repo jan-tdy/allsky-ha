@@ -1,5 +1,70 @@
 # Changelog
 
+## 0.5.18
+
+**0.5.17 got lighttpd/php-fpm enabled and running, but Allsky's own
+capture (`allsky.service`) still never started — a real bug in this
+add-on's own `systemctl` shim, not another non-persistence issue.**
+
+`allsky.service`/`allskyperiodic.service`/`allskyserver.service` all
+failed immediately on start with `sh: 1: exec: -c: not found`.
+Confirmed on real hardware, then reproduced directly against real `su`
+in a sandbox: the `systemctl` shim's `run_as()` execs a non-root
+`ExecStart` via
+`su -s /bin/sh -c "exec \"\$@\"" "$user" -- sh -c "$exec_start"` — but
+`su` treats the `--` right after the username as **its own** option
+terminator, not as an argument handed to the invoked shell (unlike a
+plain `sh -c ... -- ARGS`, where `--` becomes `$0`). So the real `sh`
+token silently became `$0` and dropped out of `"$@"`, `-c` became `$1`,
+and `exec "$@"` ran `exec -c "$exec_start"` instead of
+`exec sh -c "$exec_start"`.
+
+This never showed up on `lighttpd`/`php-fpm`/`rsyslog`, which have no
+`User=` in their unit files and so never hit this branch at all —
+Allsky's own three units all set `User=allsky`, so capture never got a
+chance to start.
+
+Fix: add a dummy placeholder argument right after `--` to absorb `su`'s
+own `$0` slot, so `"$@"` inside the `-c` script now correctly holds the
+whole real command. Verified directly against real `su` before pushing
+(reproduced the exact failure with the old code, confirmed the fix
+with the new code, both against an actual Linux user account, not
+simulated).
+
+## 0.5.17
+
+**0.5.16 baked the needed packages into the image, but the WebUI still
+didn't start — because the "enable" step, and the generated systemd
+unit files themselves, are a separate non-persistence problem from the
+packages.**
+
+Confirmed on real hardware, after 0.5.16: `lighttpd`/`php8.2-fpm` were
+genuinely installed (`dpkg -l` showed them), but `systemctl status`
+reported both `inactive`, and manually trying `systemctl start
+lighttpd.service` worked — because nothing had ever called `systemctl
+enable` on this container. `install.sh` is the only thing that ever
+calls `enable`, and it only runs once (gated by this add-on's own
+persistent `.ha-install-complete` marker) — on every boot after the
+very first, it's skipped entirely, so `enable` is never called again.
+On top of that, the "enabled" bookkeeping itself
+(`/etc/allsky-ha-enabled.d/`, read by `allsky-ha-watchdog.sh`) lived
+under `/etc`, which is just as non-persistent as the apt packages were.
+
+Two fixes:
+
+1. Moved the "enabled" bookkeeping to `/data/allsky-ha-enabled.d`
+   (persistent), in both the `systemctl` shim and the watchdog script.
+2. `allsky-ha-first-run.sh` now explicitly `enable --now`s the core
+   services (`lighttpd`, `php8.2-fpm`, `rsyslog`, `avahi-daemon`,
+   `allsky`, `allskyperiodic`, `allskyserver`) on **every** boot,
+   unconditionally, not just as a side effect of install.sh's one-time
+   run — and, before that, re-runs `config_repo`'s own `make install`
+   (idempotent) every boot too, since that's what actually writes the
+   `allsky*.service` unit files, the udev rule, and the logrotate/rsyslog
+   config in the first place, and those have the exact same
+   non-persistence problem as everything else in this history (they
+   live under `/etc`, not `/data`).
+
 ## 0.5.16
 
 **Install finished successfully for the first time on real hardware (no

@@ -39,6 +39,50 @@ LOG="/var/log/allsky-ha-first-run.log"
 
 exec > >(tee -a "$LOG") 2>&1
 
+# 0.5.17: explicitly (re-)enable and start the core services on EVERY
+# boot, not just once. History: install.sh itself is the only thing
+# that ever calls `systemctl enable` on lighttpd/php-fpm/rsyslog/
+# avahi-daemon/allsky.service, and it only runs once (gated by the
+# $MARKER check right below) — real hardware testing found that even
+# after 0.5.16 baked the packages themselves into the image, and 0.5.17
+# moved the "enabled" bookkeeping to persistent /data (see the
+# systemctl shim's own comment), a container that skips install.sh
+# entirely (every boot after the very first) never calls `enable` at
+# all, so there was nothing for allsky-ha-watchdog.sh to even look at.
+# Doing it here, unconditionally, on every boot, means these services
+# come up correctly regardless of which branch below this point runs.
+# `sudo` matches how install.sh itself invokes these same systemctl
+# calls (lighttpd/php-fpm/etc. bind privileged ports or need root
+# initially before dropping privileges); a unit that doesn't exist yet
+# (e.g. allsky.service before install.sh has ever run) just logs the
+# systemctl shim's own harmless "no unit file found" and moves on.
+#
+# Before that: Allsky's own `config_repo/Makefile install` target is
+# what actually WRITES the allsky.service/allskyperiodic.service/
+# allskyserver.service unit files (plus its udev rule, logrotate and
+# rsyslog config) — install.sh's own install_dependencies_etc() runs it
+# once, via `sudo make install`, same non-persistent-/etc-across-a-
+# container-recreate problem as everything else in this history. Unlike
+# the apt packages (0.5.16), these can't be baked into the image at
+# build time — they're templated per-install (owner, paths) — so
+# instead just re-run the same, idempotent `make install` here, every
+# boot, before trying to enable/start anything that depends on it. Safe
+# to run even before install.sh has ever run once (config_repo/ is part
+# of Allsky's own source tree, present from the image seed): it only
+# (re)writes config/unit files, touches nothing camera- or
+# settings-related.
+if [ -d "${ALLSKY_HOME}/config_repo" ]; then
+    echo "[allsky-ha] Re-installing Allsky's systemd units/udev rule/logging config (idempotent; regenerates anything lost to a container recreate)."
+    ( cd "${ALLSKY_HOME}/config_repo" && sudo make install ) 2>&1 | sed "s/^/[allsky-ha]   /"
+    sudo /usr/local/bin/systemctl daemon-reload 2>&1 | sed "s/^/[allsky-ha]   /"
+fi
+
+echo "[allsky-ha] Ensuring core services (lighttpd, php-fpm, rsyslog, avahi-daemon, allsky, allskyperiodic, allskyserver) are enabled and running."
+for svc in lighttpd.service php8.2-fpm.service rsyslog.service avahi-daemon.service \
+           allsky.service allskyperiodic.service allskyserver.service; do
+    sudo /usr/local/bin/systemctl enable --now "${svc}" 2>&1 | sed "s/^/[allsky-ha]   /"
+done
+
 if [ -f "$MARKER" ]; then
     echo "[allsky-ha] Allsky already installed (marker ${MARKER} present); skipping first-run install."
     exit 0
