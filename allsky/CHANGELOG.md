@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.22
+
+**lighttpd and php-fpm both reachable now (0.5.21), but the WebUI
+crashed with a PHP fatal error — the same non-persistence bug, one
+more time, for `sunwait`.**
+
+`html/includes/functions.php`'s `initialize_variables()` calls
+`exec("sunwait poll exit set angle ...")` to determine day/night.
+Confirmed on real hardware: `sunwait` was missing from `/usr/bin`, so
+the `exec()` call returned an unexpected exit code, hit a code path
+that calls `$status->addMessage(...)` on a `$status` that was never
+initialized, and PHP crashed with "Call to a member function
+addMessage() on null".
+
+Root cause: `src/Makefile`'s `install` target (run once by
+`install.sh`) copies `capture_RPi`/`capture_ZWO`/`keogram`/
+`startrails`/`uhubctl` into `${ALLSKY_HOME}/bin` (persistent — those
+are fine) but copies `sunwait` specifically to the system path
+`/usr/bin` (non-persistent — same bug class as every other fix in this
+history, just a different single file this time).
+
+Fix: re-install the already-compiled `sunwait` binary (its sources
+under `${ALLSKY_HOME}/src` are persistent, so this is a cheap `install`
+with no recompile) to `/usr/bin` every boot.
+
 ## 0.5.21
 
 **lighttpd and php-fpm both run correctly now (0.5.20), but the WebUI
