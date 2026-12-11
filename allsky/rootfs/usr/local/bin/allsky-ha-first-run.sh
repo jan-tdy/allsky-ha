@@ -94,6 +94,24 @@ if [ -d "${ALLSKY_HOME}/config_repo" ]; then
     sudo /usr/local/bin/systemctl daemon-reload 2>&1 | sed "s/^/[allsky-ha]   /"
 fi
 
+# 0.5.26: same story again, yet another file — install.sh's own
+# create_allsky_logs() (install.sh) chmod 664 + chgrp's
+# /var/log/allsky.log and /var/log/allskyperiodic.log once, during its
+# own one-time run, so the WebUI (running as www-data, a different
+# user/group than "allsky") can read them on the System -> Logs page.
+# /var/log is non-persistent — same bug class as everything else in
+# this history. Confirmed on real hardware: the WebUI's own Logs page
+# showed "Unable to read the log file. Check file path and permissions
+# for the web server user." rsyslog (started above) recreates these
+# files itself on its own first write after a container recreate, with
+# its own default (more restrictive) permissions — touch+chmod+chgrp
+# them here too, every boot, so www-data can always read them
+# regardless of whether rsyslog has written to them yet this boot.
+echo "[allsky-ha] Fixing /var/log/allsky*.log permissions so the WebUI (www-data) can read them (idempotent)."
+sudo touch /var/log/allsky.log /var/log/allskyperiodic.log
+sudo chmod 664 /var/log/allsky.log /var/log/allskyperiodic.log
+sudo chgrp allsky /var/log/allsky.log /var/log/allskyperiodic.log
+
 # 0.5.22: same story again, different file — src/Makefile's own
 # `install` target (run once by install.sh's install_dependencies_etc()
 # via `make -C src install`) copies capture_RPi/capture_ZWO/keogram/

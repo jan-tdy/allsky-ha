@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.26
+
+**WebUI's own System -> Logs page: "Unable to read the log file. Check
+file path and permissions for the web server user." Same non-
+persistence bug, one more file (pair).**
+
+`install.sh`'s own `create_allsky_logs()` `chmod 664` +
+`chgrp allsky`'s `/var/log/allsky.log` and `/var/log/allskyperiodic.log`
+once, during its own one-time run, so the WebUI (running as `www-data`,
+a different user/group than `allsky`) can read them. `/var/log` is
+non-persistent, same bug class as everything else in this history:
+`rsyslog` recreates these files itself on its own first write after a
+container recreate, with its own default, more restrictive
+permissions.
+
+Fix: `touch` + `chmod 664` + `chgrp allsky` both log files every boot,
+regardless of whether `rsyslog` has written to them yet.
+
 ## 0.5.25
 
 **0.5.23 fixed missing CSS/JS under Ingress, but saving Settings then
