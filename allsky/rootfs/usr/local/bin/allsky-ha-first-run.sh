@@ -84,7 +84,6 @@ fi
 cd "${ALLSKY_HOME}" || { echo "[allsky-ha] ERROR: ${ALLSKY_HOME} not found."; exit 1; }
 
 export ALLSKY_HA_UNATTENDED=1
-export ALLSKY_HA_DEFAULT_INPUT="${ALLSKY_HA_HOSTNAME}"
 # Tried in order against each menu's tags (locale codes, camera types,
 # ...), first match wins; a menu whose tags match none of these falls
 # back to its first-listed option (see the "whiptail" shim). Locale

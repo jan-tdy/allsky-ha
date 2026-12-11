@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.5.15
+
+**Segfault is fixed (confirmed by real hardware getting past that step
+for the first time) — but install.sh then hung forever at the next
+step: the Latitude/Longitude prompt.**
+
+Root cause, traced through Allsky's own source: `install.sh`'s
+`get_lat_long()` tries IP-based geolocation first (`wget --spider` +
+`curl ipinfo.io`), but `wget` was never installed in this image, so that
+check always failed and geolocation was always skipped. With no
+geolocated default, the Latitude `whiptail --inputbox` dialog gets an
+**empty** default — and this add-on's own `whiptail` shim, when it saw
+an empty default, answered with `ALLSKY_HA_DEFAULT_INPUT` (the add-on's
+hostname, "allsky") instead. "allsky" obviously isn't a valid
+coordinate, `convertLatLong()` rejects it, and `install.sh`'s own
+`while :; do ... done` loop around this exact dialog re-prompts forever
+with the same (still empty-default) dialog — an infinite loop, which is
+exactly what showed up as the install "getting stuck" on real hardware.
+
+Two fixes:
+
+1. Install `wget`, so IP-based geolocation actually gets a chance to
+   work when the container has internet access — the common case, which
+   answers the prompt with a real coordinate and skips the dialog's
+   empty-default path entirely.
+2. As a safety net regardless of network access: the `whiptail` shim no
+   longer invents a non-empty fallback answer when an inputbox/
+   passwordbox dialog has no default of its own. It now answers empty,
+   which `install.sh`'s own `prompt_for_lat_long()` already handles as
+   "user entered nothing" — a normal, immediate return, not a retry
+   loop. Install then finishes successfully; Allsky itself just reminds
+   you afterwards to set Latitude/Longitude in the WebUI before capture
+   can start. (Checked every other `--inputbox` call this add-on's
+   unattended install flow can actually reach: the hostname prompt is
+   bypassed entirely in this add-on's setup, and the swap-size prompt
+   always supplies a real computed default — so this change has no
+   other effect on the installer's current behavior.)
+
 ## 0.5.14
 
 **0.5.12's segfault fix didn't actually fix anything on real hardware —

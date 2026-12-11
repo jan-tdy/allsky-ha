@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.5.14" \
+LABEL io.hass.version="0.5.15" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -62,10 +62,23 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # Baking them into the image itself (same fix pattern as build-essential/
 # pkg-config above) means they're always present, independent of
 # install.sh's own install/skip bookkeeping.
+# `wget`: real Pi 5 hardware testing (0.5.15) found install.sh's
+# get_lat_long() (installUpgradeFunctions.sh) uses `wget -q --spider
+# http://www.google.com` to check for an internet connection before trying
+# IP-based geolocation (ipinfo.io) for the Latitude/Longitude prompt.
+# `wget` isn't in this base image, so that check always "failed" (command
+# not found), geolocation was always skipped, and the Latitude/Longitude
+# whiptail dialog always got an empty default — which, combined with a
+# since-fixed bug in this add-on's own whiptail shim (see that script's
+# own history comment), made install.sh hang in an infinite re-prompt
+# loop. Installing wget lets geolocation actually get a chance to work
+# when the container has internet access, which answers that prompt with
+# a real coordinate instead of needing the empty-default fallback at all.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         sudo \
         git \
         curl \
+        wget \
         gnupg \
         xz-utils \
         ca-certificates \

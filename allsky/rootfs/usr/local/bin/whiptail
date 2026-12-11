@@ -22,7 +22,33 @@
 #   - inputbox / passwordbox: whiptail's own optional trailing <init> value
 #     (the text that would have been pre-filled in the box) is echoed back
 #     as the answer, since the installer itself chose that string. If none
-#     was given, ALLSKY_HA_DEFAULT_INPUT (or "allsky") is used instead.
+#     was given, we answer with EMPTY, not a fallback like a hostname
+#     string.
+#
+#     History (0.5.15): this used to fall back to ALLSKY_HA_DEFAULT_INPUT
+#     (the add-on's own hostname, "allsky" by default) when <init> was
+#     empty. That was fine for install.sh's hostname prompt (which this
+#     add-on's own flow never actually reaches, since it pre-sets the
+#     hostname before install.sh runs) but real hardware testing found it
+#     causes an INFINITE LOOP on install.sh's Latitude/Longitude prompt
+#     (installUpgradeFunctions.sh's prompt_for_lat_long(), called from
+#     get_lat_long()): when IP-based geolocation fails (e.g. `wget` not
+#     installed, or no internet), <init> is empty, this shim answered
+#     "allsky", convertLatLong() rejects that as not a valid coordinate,
+#     and install.sh's own `while :; do ... done` loop around this exact
+#     dialog re-prompts forever with the exact same (still invalid, still
+#     empty-init) default — observed hanging on real hardware. Returning
+#     empty instead lets prompt_for_lat_long() take its own documented
+#     "user entered nothing" path (an immediate, non-looping return),
+#     which get_lat_long()'s caller already handles gracefully: Allsky
+#     installs successfully and just reminds the user to set
+#     Latitude/Longitude in the WebUI afterwards (see
+#     installUpgradeFunctions.sh's check_for_required_settings()).
+#     No install.sh inputbox this add-on's unattended flow actually
+#     reaches depends on a non-empty invented default when <init> itself
+#     is empty — the hostname one is bypassed entirely, and the swap/tmp
+#     size one (get_0_or_positive()) always passes its own real computed
+#     number as <init>.
 #   - menu: the FIRST tag listed is selected. This is a deliberate, simple,
 #     documented default (see DOCS.md) rather than a guess at install.sh's
 #     menu semantics for a given Allsky version — review/adjust the result
@@ -93,11 +119,7 @@ case "$mode" in
     inputbox|passwordbox)
         # texty_args: --inputbox <text> <height> <width> [<init>]
         init="${texty_args[4]:-}"
-        if [ -n "$init" ]; then
-            echo "$init" >&2
-        else
-            echo "${ALLSKY_HA_DEFAULT_INPUT:-allsky}" >&2
-        fi
+        [ -n "$init" ] && echo "$init" >&2
         exit 0
         ;;
     menu)
