@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.5.18
+
+**0.5.17 got lighttpd/php-fpm enabled and running, but Allsky's own
+capture (`allsky.service`) still never started — a real bug in this
+add-on's own `systemctl` shim, not another non-persistence issue.**
+
+`allsky.service`/`allskyperiodic.service`/`allskyserver.service` all
+failed immediately on start with `sh: 1: exec: -c: not found`.
+Confirmed on real hardware, then reproduced directly against real `su`
+in a sandbox: the `systemctl` shim's `run_as()` execs a non-root
+`ExecStart` via
+`su -s /bin/sh -c "exec \"\$@\"" "$user" -- sh -c "$exec_start"` — but
+`su` treats the `--` right after the username as **its own** option
+terminator, not as an argument handed to the invoked shell (unlike a
+plain `sh -c ... -- ARGS`, where `--` becomes `$0`). So the real `sh`
+token silently became `$0` and dropped out of `"$@"`, `-c` became `$1`,
+and `exec "$@"` ran `exec -c "$exec_start"` instead of
+`exec sh -c "$exec_start"`.
+
+This never showed up on `lighttpd`/`php-fpm`/`rsyslog`, which have no
+`User=` in their unit files and so never hit this branch at all —
+Allsky's own three units all set `User=allsky`, so capture never got a
+chance to start.
+
+Fix: add a dummy placeholder argument right after `--` to absorb `su`'s
+own `$0` slot, so `"$@"` inside the `-c` script now correctly holds the
+whole real command. Verified directly against real `su` before pushing
+(reproduced the exact failure with the old code, confirmed the fix
+with the new code, both against an actual Linux user account, not
+simulated).
+
 ## 0.5.17
 
 **0.5.16 baked the needed packages into the image, but the WebUI still

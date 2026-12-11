@@ -136,7 +136,25 @@ run_as() {
         cd "$workdir" 2>/dev/null || true
     fi
     if [ -n "$user" ] && [ "$user" != "root" ]; then
-        exec su -s /bin/sh -c "exec \"\$@\"" "$user" -- "$@"
+        # 0.5.18 fix: `su`'s own argument parsing treats the "--" right
+        # after the username as ITS OWN option terminator, not as an
+        # argument passed through to the invoked shell (unlike a plain
+        # `sh -c ... -- ARGS`, where "--" becomes $0 for the new shell).
+        # So the first real argument after "--" here (always "sh", from
+        # do_start's own `run_as ... -- sh -c "$exec_start"` call)
+        # silently became $0 and dropped out of "$@" inside the `-c`
+        # script, "-c" became $1, and `exec "$@"` ran `exec -c
+        # "$exec_start"` — failing with "exec: -c: not found" for every
+        # unit with an explicit User= (confirmed on real hardware:
+        # lighttpd/php-fpm have no User=, so they never hit this branch
+        # and worked fine; Allsky's own allsky/allskyperiodic/
+        # allskyserver units all set User=allsky, so capture never
+        # started). Reproduced and verified the fix directly against
+        # real `su` in this sandbox before pushing: an extra dummy
+        # placeholder ("_") right after "--" absorbs su's own $0 slot,
+        # so "$@" inside the `-c` script now correctly holds the whole
+        # real command ("sh" "-c" "$exec_start").
+        exec su -s /bin/sh -c "exec \"\$@\"" "$user" -- _ "$@"
     else
         exec "$@"
     fi
