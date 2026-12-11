@@ -1,6 +1,6 @@
 ---
 name: "Allsky (unofficial)"
-version: "0.5.23"
+version: "0.5.24"
 slug: "allsky"
 description: >-
   Unofficial Home Assistant add-on wrapping the upstream AllskyTeam/allsky
@@ -80,10 +80,19 @@ options:
   timezone: ""
   camera_type: "RPi"
   log_level: "info"
+  watchdog: true
 schema:
   hostname: "str"
   locale: "str"
   timezone: "str?"
   camera_type: "list(RPi|ZWO)"
   log_level: "list(debug|info|warning|error)"
+  # 0.5.24: watchdog auto-restarts enabled services (lighttpd, allsky,
+  # etc.) every ~10s if they're not running — needed since there's no
+  # real systemd to do this on its own. Default true so a fresh install
+  # self-heals. But it also means a plain "Stop" from Allsky's own
+  # WebUI (as opposed to "Disable") gets undone within ~10s, since the
+  # service is still marked "enabled" — turn this off if you want
+  # Allsky's own Stop/Restart buttons to behave exactly as on a real Pi.
+  watchdog: "bool"
 image: "ghcr.io/jan-tdy/allsky-ha-{arch}"

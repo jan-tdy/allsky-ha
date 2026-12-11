@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.24
+
+**Made `allsky-ha-watchdog`'s auto-restart optional.**
+
+It restarts anything "enabled" that isn't running, every ~10 seconds —
+needed since there's no real systemd here to do that on its own. But
+that also means clicking Allsky's own WebUI "Stop" button (as opposed
+to "Disable") only calls `systemctl stop`, which doesn't clear the
+"enabled" marker — so the watchdog was undoing a plain manual Stop
+within ~10 seconds, fighting the WebUI's own button.
+
+Added a `watchdog` add-on option (default `true`, so a fresh install
+still self-heals on its own). Turn it off if you want Allsky's own
+Stop/Restart WebUI buttons to behave exactly as they do on a real Pi
+(which also has no systemd auto-restarting anything crashed or
+stopped). This only affects the ongoing auto-heal loop — the initial
+start of enabled services at container boot is handled separately in
+`allsky-ha-first-run.sh` and isn't affected by this option.
+
 ## 0.5.23
 
 **WebUI loaded (0.5.22), but with zero CSS/JS when opened from Home
