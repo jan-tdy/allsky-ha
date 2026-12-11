@@ -139,11 +139,36 @@ if [ -f "${REPO_LIGHTTPD_FILE}" ]; then
     sudo lighty-enable-mod fastcgi-php-fpm >/dev/null 2>&1
 fi
 
-echo "[allsky-ha] Ensuring core services (lighttpd, php-fpm, rsyslog, avahi-daemon, allsky, allskyperiodic, allskyserver) are enabled and running."
-for svc in lighttpd.service php8.2-fpm.service rsyslog.service avahi-daemon.service \
-           allsky.service allskyperiodic.service allskyserver.service; do
-    sudo /usr/local/bin/systemctl enable --now "${svc}" 2>&1 | sed "s/^/[allsky-ha]   /"
-done
+# 0.5.20: `enable --now` for everything EXCEPT the services whose
+# config we just (re)wrote above (lighttpd, allsky/allskyperiodic/
+# allskyserver) — those get an explicit, unconditional `restart`
+# instead. Codex review on PR #22 caught a real race: allsky-ha-watchdog
+# only depends on allsky-ha-init, same as this script, so on a
+# container recreate it can already have started a persisted-enabled
+# lighttpd (from the OLD config, before this script's regeneration
+# above even ran) by the time we get here — and `enable --now` is a
+# no-op for a service the watchdog already started, so the regenerated
+# config would never actually take effect that boot. `restart` always
+# stops-then-starts, so the freshly (re)written config is what actually
+# ends up running regardless of which of the two raced first.
+# avahi-daemon is deliberately NOT in this list (0.5.20): it needs a
+# real dbus, which this container doesn't have, so it never actually
+# starts — real hardware testing showed allsky-ha-watchdog retrying it
+# forever, every 10s, flooding the logs with "ERROR: avahi-daemon.service
+# is not running after start" for no benefit (it's just mDNS/.local
+# hostname advertisement, not needed for the WebUI or capture). Leave it
+# un-enabled rather than chase making it work in a container with no
+# dbus for something this add-on doesn't need.
+sudo /usr/local/bin/systemctl disable avahi-daemon.service 2>&1 | sed "s/^/[allsky-ha]   /"
+
+echo "[allsky-ha] Ensuring core services (lighttpd, php-fpm, rsyslog, allsky, allskyperiodic, allskyserver) are enabled and running with the config just (re)written above."
+sudo /usr/local/bin/systemctl enable php8.2-fpm.service rsyslog.service \
+    lighttpd.service allsky.service allskyperiodic.service allskyserver.service \
+    2>&1 | sed "s/^/[allsky-ha]   /"
+sudo /usr/local/bin/systemctl restart lighttpd.service allsky.service allskyperiodic.service allskyserver.service \
+    2>&1 | sed "s/^/[allsky-ha]   /"
+sudo /usr/local/bin/systemctl start php8.2-fpm.service rsyslog.service \
+    2>&1 | sed "s/^/[allsky-ha]   /"
 
 if [ -f "$MARKER" ]; then
     echo "[allsky-ha] Allsky already installed (marker ${MARKER} present); skipping first-run install."

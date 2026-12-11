@@ -209,6 +209,28 @@ do_start() {
         fi
     done < <(unit_get_all "$unit_file" ExecStartPre)
 
+    pidfile_directive="$(unit_get "$unit_file" PIDFile)"
+    # 0.5.20 fix: remove any stale PIDFile= BEFORE launching, not after.
+    # Real hardware testing found lighttpd/php-fpm repeatedly failing to
+    # (re)start with "Address already in use" / "Another FPM instance
+    # seems to already listen", while a `ps aux` showed the OLD process
+    # from a PREVIOUS start still alive. Root cause: a leftover PIDFile
+    # from that old run already existed on disk, so the wait loop below
+    # (which only checked the file's EXISTENCE, not whether its content
+    # had actually changed) returned instantly, before the NEW process
+    # had a chance to overwrite it with its own PID — so tracked_pid()
+    # kept reading the OLD pid. That alone explains two separate,
+    # compounding symptoms seen on real hardware: do_start() reporting
+    # "not running after start" for a service that in fact started fine
+    # moments later (just under a different pid than the stale file
+    # still held at the moment we checked), AND do_stop() on the NEXT
+    # restart reporting "already stopped" (kill -0 on that same stale
+    # pid correctly failed) without ever actually killing the real,
+    # still-running old process — which then kept the port/socket the
+    # new attempt needed. Deleting it first forces the wait loop to
+    # genuinely wait for the new process's own fresh PIDFile.
+    [ -n "$pidfile_directive" ] && rm -f "$pidfile_directive"
+
     : > "$(log_path "$name")"
     ( run_as "$user" "$workdir" -- sh -c "$exec_start" ) >>"$(log_path "$name")" 2>&1 &
     pid=$!
@@ -219,7 +241,6 @@ do_start() {
     # one (Type=forking daemons rewrite it after daemonizing — our $pid
     # above is then a short-lived parent, not the real, long-lived
     # process).
-    pidfile_directive="$(unit_get "$unit_file" PIDFile)"
     if [ -n "$pidfile_directive" ]; then
         for i in 1 2 3 4 5 6 7 8 9 10; do
             [ -f "$pidfile_directive" ] && break
@@ -238,21 +259,42 @@ do_start() {
 }
 
 do_stop() {
-    local name pid
+    local name pid unit_file exec_start
     name="$(normalize_name "$1")"
     pid="$(tracked_pid "$name")"
-    if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
-        echo "[systemctl-shim] ${name} already stopped."
-        rm -f "$(pidfile_path "$name")"
-        return 0
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        kill -TERM "$pid" 2>/dev/null
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.5
+        done
+        kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null
     fi
-    kill -TERM "$pid" 2>/dev/null
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-        kill -0 "$pid" 2>/dev/null || break
-        sleep 0.5
-    done
-    kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null
     rm -f "$(pidfile_path "$name")"
+
+    # 0.5.20 fix: also kill by matching this unit's own ExecStart command
+    # line, not just the (possibly stale or wrong) tracked pid above.
+    # Real hardware testing found a real, still-running process from a
+    # PREVIOUS start surviving a "stop" because tracked_pid() read a
+    # stale PIDFile= pointing to a pid that no longer matched it (see
+    # do_start()'s own comment) — "already stopped" was reported, kill
+    # -0 on the stale pid correctly failed, but the real process was
+    # never touched, then kept holding the port/socket the next start
+    # needed ("Address already in use" / "Another FPM instance seems to
+    # already listen"). pkill -f against the exact ExecStart= string is
+    # a safety net regardless of whether the pid-based kill above found
+    # anything real to act on.
+    unit_file="$(find_unit_file "$name" 2>/dev/null)"
+    if [ -n "${unit_file:-}" ]; then
+        exec_start="$(unit_get "$unit_file" ExecStart)"
+        exec_start="${exec_start#-}"
+        if [ -n "$exec_start" ]; then
+            pkill -TERM -f "$exec_start" 2>/dev/null
+            sleep 0.5
+            pkill -KILL -f "$exec_start" 2>/dev/null
+        fi
+    fi
+
     echo "[systemctl-shim] Stopped ${name}."
     return 0
 }

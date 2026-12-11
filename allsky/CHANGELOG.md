@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.5.20
+
+**The actual root cause behind the recurring "Address already in use" /
+"Another FPM instance seems to already listen" flakiness — a real bug
+in this add-on's own `systemctl` shim, found by hand-tracing real
+hardware behavior, not guessed at.**
+
+Real hardware testing kept hitting the same shape of failure for both
+lighttpd and php-fpm: `systemctl start` reported the service as
+"already stopped" then failed to bind its port/socket, while `ps aux`
+showed the OLD process from an earlier start very much still alive.
+
+Root cause: `do_start()`'s wait loop for a unit's `PIDFile=` only
+checked that the file *existed*, never that its *content* had actually
+changed — so a leftover PIDFile from a previous run satisfied the wait
+instantly, before the new process had a chance to overwrite it with
+its own PID. `tracked_pid()` then kept reading the OLD PID. On the next
+stop, `do_stop()` correctly found that stale PID was dead (`kill -0`
+failed) and reported "already stopped" — without ever touching the
+REAL still-running old process, which kept holding the port/socket the
+next start attempt needed.
+
+Fix: `do_start()` now deletes any PIDFile= right before launching, so
+the wait loop genuinely waits for the new process's own fresh one.
+`do_stop()` now also kills by matching the unit's exact `ExecStart=`
+command line, as a safety net regardless of whether the PID-based kill
+found the real process.
+
+Also, `avahi-daemon` is no longer auto-enabled: it needs a real `dbus`,
+which this container doesn't have, so it never actually starts, and
+`allsky-ha-watchdog` was retrying it every 10 seconds forever,
+flooding the logs for something this add-on doesn't need (mDNS/.local
+hostname advertisement, not the WebUI or capture).
+
+Also fixed, from Codex's review of PR #22: `allsky-ha-first-run.sh`
+regenerates lighttpd's and Allsky's own service configs every boot, but
+`allsky-ha-watchdog` can race it (both only depend on `allsky-ha-init`)
+and start those services from the OLD config first — `enable --now` is
+then a no-op since they're already "running". Those specific services
+now get an explicit, unconditional `restart` instead, so the freshly
+written config always takes effect regardless of which process wins
+the race.
+
 ## 0.5.19
 
 **Every service finally starts (0.5.17/0.5.18), but the WebUI showed
