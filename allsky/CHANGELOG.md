@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.5.27
+
+**WebUI's "System Messages" Clear button did nothing. Same non-
+persistence bug, this time for sudo itself.**
+
+`install.sh`'s own `create_sudoers()` templates `config_repo/
+sudoers.repo` into `/etc/sudoers.d/allsky` once, during its own
+one-time run, granting the `allsky` user full passwordless sudo AND
+`www-data` (the webserver) passwordless sudo for the dozens of specific
+commands Allsky's own PHP pages run as `www-data` via `sudo` (Stop/
+Start/Reload the allsky service, `includes/messageutil.php`'s
+`sudo rm -f` to clear System Messages, config backup/restore, WiFi/
+DHCP, i2c, etc). This add-on's own Dockerfile only ever granted
+passwordless sudo to the `allsky` user, never to `www-data` - and since
+`/etc/sudoers.d` is non-persistent (container writable layer), even if
+it had been granted once it would be lost on every container recreate.
+Same bug class as everything else in this history.
+
+Real-hardware symptom: the WebUI's "System Messages" Clear button
+silently did nothing - its `sudo rm -f` always failed because
+`www-data` has no sudo access at all.
+
+Fix: regenerate `/etc/sudoers.d/allsky` every boot from Allsky's own
+persistent `config_repo/sudoers.repo` template, with the same `sed`
+substitutions `create_sudoers()` uses, validated with `visudo -cf`
+before being installed so a malformed file can never lock out sudo.
+
 ## 0.5.26
 
 **WebUI's own System -> Logs page: "Unable to read the log file. Check
