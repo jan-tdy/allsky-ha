@@ -1,5 +1,92 @@
 # Changelog
 
+## 0.5.23
+
+**WebUI loaded (0.5.22), but with zero CSS/JS when opened from Home
+Assistant's sidebar (Ingress) — a real, documented Home Assistant
+limitation, not another infra persistence bug, fixed without touching
+Allsky's own code.**
+
+Confirmed on real hardware: the page HTML loaded fine through Ingress,
+but every asset 404'd. Allsky's own templates hardcode root-relative
+links (`href="/css/allsky.css"`). Home Assistant's own developer docs
+spell this out directly: Ingress serves an add-on under a per-install
+sub-path (e.g. `/api/hassio_ingress/<token>/`), and "Absolute links,
+like `/static/app.js` ..., point to Home Assistant instead of your app
+and fail." Direct, non-Ingress access (the add-on's own port, or the
+"Open Web UI" button) was never affected, since there's no sub-path to
+account for there.
+
+Home Assistant's own documented fix is for the app to use relative URLs
+throughout — not something this project can do without modifying
+Allsky's own source, which it deliberately never does. Instead: a small
+PHP `auto_prepend_file` (loaded ahead of every PHP request, entirely
+outside Allsky's own tree) rewrites `href="/`/`src="/`/`action="/` in
+HTML responses to include the Ingress path, read from the
+`X-Forwarded-Prefix` header Home Assistant 2026.12+ sets on every
+Ingress-proxied request (falling back to the older, deprecated
+`X-Ingress-Path`, same value, for earlier HA Core releases) — both
+confirmed against Home Assistant's own developer documentation. A
+direct, non-Ingress request sends neither header, so the page is served
+completely unmodified in that case. Non-HTML responses (JSON API
+endpoints Allsky's own JavaScript calls) are left untouched, checked via
+each response's own `Content-Type`.
+
+Unlike almost everything else in this history, this doesn't need
+regenerating on every boot: both new files are baked directly into the
+image, which is always fresh on every container recreate.
+
+## 0.5.22
+
+**lighttpd and php-fpm both reachable now (0.5.21), but the WebUI
+crashed with a PHP fatal error — the same non-persistence bug, one
+more time, for `sunwait`.**
+
+`html/includes/functions.php`'s `initialize_variables()` calls
+`exec("sunwait poll exit set angle ...")` to determine day/night.
+Confirmed on real hardware: `sunwait` was missing from `/usr/bin`, so
+the `exec()` call returned an unexpected exit code, hit a code path
+that calls `$status->addMessage(...)` on a `$status` that was never
+initialized, and PHP crashed with "Call to a member function
+addMessage() on null".
+
+Root cause: `src/Makefile`'s `install` target (run once by
+`install.sh`) copies `capture_RPi`/`capture_ZWO`/`keogram`/
+`startrails`/`uhubctl` into `${ALLSKY_HOME}/bin` (persistent — those
+are fine) but copies `sunwait` specifically to the system path
+`/usr/bin` (non-persistent — same bug class as every other fix in this
+history, just a different single file this time).
+
+Fix: re-install the already-compiled `sunwait` binary (its sources
+under `${ALLSKY_HOME}/src` are persistent, so this is a cheap `install`
+with no recompile) to `/usr/bin` every boot.
+
+## 0.5.21
+
+**lighttpd and php-fpm both run correctly now (0.5.20), but the WebUI
+still returned 503 — a socket path mismatch between Debian's packaged
+lighttpd config and php8.2-fpm's own pool config.**
+
+Confirmed on real hardware: `lighttpd/error.log` showed
+`establishing connection failed: socket: unix:/run/php/php-fpm.sock:
+No such file or directory`, while `ps aux` and php-fpm's own log
+showed it genuinely running fine. Debian's packaged
+`fastcgi-php-fpm.conf` (enabled via `lighty-enable-mod`, not an Allsky
+template) points at the generic `/run/php/php-fpm.sock`, but
+`/etc/php/8.2/fpm/pool.d/www.conf` listens on the version-specific
+`/run/php/php8.2-fpm.sock` — the two never matched on this image.
+
+Fix: rewrite that socket path to the real one every boot, right after
+enabling the fastcgi-php-fpm lighttpd module (idempotent, same pattern
+as everything else in this history).
+
+Also noted for the next real-hardware test: `allsky.service` itself
+exits cleanly and immediately with "Stopping Allsky: Allsky settings
+need review" (not a crash) until Latitude/Longitude are set in the
+WebUI — `allsky-ha-watchdog` keeps restarting it every ~10s in the
+meantime, which is expected, if noisy, until that's done once in the
+WebUI.
+
 ## 0.5.20
 
 **The actual root cause behind the recurring "Address already in use" /

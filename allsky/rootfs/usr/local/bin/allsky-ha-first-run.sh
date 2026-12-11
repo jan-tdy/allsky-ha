@@ -94,6 +94,27 @@ if [ -d "${ALLSKY_HOME}/config_repo" ]; then
     sudo /usr/local/bin/systemctl daemon-reload 2>&1 | sed "s/^/[allsky-ha]   /"
 fi
 
+# 0.5.22: same story again, different file — src/Makefile's own
+# `install` target (run once by install.sh's install_dependencies_etc()
+# via `make -C src install`) copies capture_RPi/capture_ZWO/keogram/
+# startrails/uhubctl into ${ALLSKY_HOME}/bin (persistent — those are
+# fine), but copies `sunwait` to the SYSTEM path /usr/bin (non-
+# persistent, same bug class as everything else in this history).
+# Without it, Allsky's own WebUI (html/includes/functions.php,
+# initialize_variables()) calls `exec("sunwait ...")` to figure out
+# day/night, gets an unexpected exit code back since the command isn't
+# found, and crashes with an uncaught PHP error ("Call to a member
+# function addMessage() on null") — confirmed on real hardware as the
+# actual cause of a 500 from the WebUI once lighttpd/php-fpm themselves
+# were both working correctly. `sunwait` itself was already compiled
+# once (its sources are under ${ALLSKY_HOME}/src, persistent) — this
+# just re-installs the existing binary, no recompile, so it's safe and
+# cheap to run every boot, same pattern as everything else here.
+if [ -x "${ALLSKY_HOME}/src/sunwait" ]; then
+    echo "[allsky-ha] Re-installing sunwait to /usr/bin (idempotent; lost to a container recreate otherwise)."
+    sudo install "${ALLSKY_HOME}/src/sunwait" /usr/bin/sunwait 2>&1 | sed "s/^/[allsky-ha]   /"
+fi
+
 # 0.5.19: same story, different file — Allsky's own lighttpd vhost
 # config (create_lighttpd_config_file() in installUpgradeFunctions.sh)
 # is ALSO written straight to /etc/lighttpd/lighttpd.conf by install.sh,
@@ -137,6 +158,20 @@ if [ -f "${REPO_LIGHTTPD_FILE}" ]; then
     rm -f "${LIGHTTPD_TMP}"
     sudo lighty-disable-mod fastcgi-php >/dev/null 2>&1
     sudo lighty-enable-mod fastcgi-php-fpm >/dev/null 2>&1
+    # 0.5.21 fix: Debian's packaged lighttpd fastcgi-php-fpm.conf (not an
+    # Allsky template — this is the package's own default, enabled by
+    # lighty-enable-mod above) points at the generic socket path
+    # "/run/php/php-fpm.sock", but php8.2-fpm's own pool config
+    # (/etc/php/8.2/fpm/pool.d/www.conf) listens on the version-specific
+    # "/run/php/php8.2-fpm.sock" — confirmed on real hardware: lighttpd
+    # ran fine, php-fpm ran fine, but the WebUI returned 503 because
+    # lighttpd could never connect to PHP ("No such file or directory"
+    # on the generic path). Point lighttpd at the real socket path.
+    # Idempotent; safe to run every boot, same as everything else here.
+    for f in /etc/lighttpd/conf-enabled/*fastcgi-php-fpm* /etc/lighttpd/conf-available/*fastcgi-php-fpm*; do
+        [ -f "$f" ] || continue
+        sudo sed -i 's#/run/php/php-fpm\.sock#/run/php/php8.2-fpm.sock#' "$f"
+    done
 fi
 
 # 0.5.20: `enable --now` for everything EXCEPT the services whose
