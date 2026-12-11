@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.5.15" \
+LABEL io.hass.version="0.5.16" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -74,6 +74,35 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # loop. Installing wget lets geolocation actually get a chance to work
 # when the container has internet access, which answers that prompt with
 # a real coordinate instead of needing the empty-default fallback at all.
+#
+# `lighttpd` / `php-fpm` / `php-gd` / `php-sqlite3` / `php-curl` /
+# `php-zip` / `avahi-daemon` / `hwinfo` / `tree` / `i2c-tools` / `ffmpeg` /
+# `lftp` / `imagemagick` / `sqlite3` / `bc` / `swig` / `rsyslog` /
+# `libatlas-base-dev` / `python3-pip` / `python3-full` / `libgfortran5` /
+# `libopenblas0-pthread`: real Pi 5 hardware testing (0.5.16) found install
+# actually completing (segfault fixed in 0.5.14, lat/long hang fixed in
+# 0.5.15) but the WebUI never loading at all — lighttpd, php-fpm and every
+# other package in this list were confirmed installed and RUNNING right
+# after that successful install.sh run (lighttpd.service had a real PID),
+# but gone without a trace after the add-on's next restart (`dpkg -l`
+# showed none of them installed, and `systemctl start lighttpd` failed
+# with "no unit file found"). Exact same root cause as the
+# libopencv-dev/libusb-dev case above, just for a different, larger set
+# of packages: these are ALL installed by install.sh itself via
+# run_aptGet() at RUN time (install_webserver_et_al(),
+# install_dependencies_etc(), create_allsky_logs(), install_PHP_modules(),
+# install_Python() — see install.sh), not baked into the image, so they
+# live in the container's non-persistent writable layer. Once this add-on's
+# own `.ha-install-complete` marker exists (persistent, under /data),
+# allsky-ha-first-run.sh never runs install.sh again on a later container
+# recreate — so none of these packages, nor the services that depend on
+# them, ever come back. Baking the whole set into the image itself (same
+# fix pattern as libopencv-dev/libusb-dev) means they survive every
+# container recreate regardless of install.sh's own run-once bookkeeping.
+# install.sh's own run_aptGet() calls for these at first-run time become
+# harmless no-ops (apt-get install on an already-installed package), and
+# its own config/start steps (lighttpd config, PHP module enable, venv
+# creation, etc.) still run exactly as before.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         sudo \
         git \
@@ -97,6 +126,28 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libopencv-dev \
         libusb-dev \
         libusb-1.0-0-dev \
+        lighttpd \
+        php-fpm \
+        php-gd \
+        php-sqlite3 \
+        php-curl \
+        php-zip \
+        avahi-daemon \
+        hwinfo \
+        tree \
+        i2c-tools \
+        ffmpeg \
+        lftp \
+        imagemagick \
+        sqlite3 \
+        bc \
+        swig \
+        rsyslog \
+        libatlas-base-dev \
+        python3-pip \
+        python3-full \
+        libgfortran5 \
+        libopenblas0-pthread \
     && sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen \
     && locale-gen \
     && apt-get clean \
@@ -147,6 +198,15 @@ ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
 # ahead of first-run, so camera detection has something to find. This is
 # skipped on amd64, where no Pi CSI camera applies anyway — ZWO/QHY USB
 # camera detection only needs `lsusb` (usbutils, installed above).
+#
+# `python3-picamera2` is added here too (0.5.16), not in the main
+# apt-get RUN above: install.sh's own install_webserver_et_al() installs
+# it via run_aptGet alongside php-fpm/avahi-daemon/etc (same non-persistent-
+# across-container-recreate bug as that whole package list — see the main
+# RUN's comment), but it isn't in vanilla Debian's own repos at all, only
+# in Raspberry Pi's (same as rpicam-apps-lite above) — so amd64 (which
+# has no CSI camera and doesn't reach this repo at all) can't get it
+# either way, same as the probe tools below.
 RUN set -eux; \
     if [ "${TARGETARCH}" = "arm64" ]; then \
         curl -fsSL https://archive.raspberrypi.com/debian/raspberrypi.gpg.key \
@@ -154,7 +214,7 @@ RUN set -eux; \
         echo "deb [signed-by=/usr/share/keyrings/raspberrypi-archive-keyring.gpg] http://archive.raspberrypi.com/debian/ bookworm main" \
             > /etc/apt/sources.list.d/raspi.list; \
         apt-get update; \
-        apt-get install -y --no-install-recommends rpicam-apps-lite liblgpio-dev; \
+        apt-get install -y --no-install-recommends rpicam-apps-lite liblgpio-dev python3-picamera2; \
         apt-get clean; \
         rm -rf /var/lib/apt/lists/*; \
         for bin in rpicam-still rpicam-vid rpicam-jpeg rpicam-hello \

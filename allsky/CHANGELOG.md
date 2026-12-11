@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.5.16
+
+**Install finished successfully for the first time on real hardware (no
+segfault, no hang) — but the WebUI never loaded. Root cause: the exact
+same non-persistence bug 0.5.9 already fixed for libopencv-dev/libusb-dev,
+just for a much bigger list of packages we hadn't baked in yet.**
+
+Confirmed directly on real hardware: right after that successful
+`install.sh` run, `lighttpd.service` was genuinely installed and running
+(a real PID). After the add-on's next restart, `dpkg -l` showed it (and
+every other package `install.sh` installs itself at run time — php-fpm,
+avahi-daemon, rsyslog, ffmpeg, the Python packages the venv needs, and
+more — see `install.sh`'s `install_webserver_et_al()`,
+`install_dependencies_etc()`, `create_allsky_logs()`,
+`install_PHP_modules()`, `install_Python()`) was gone entirely, and
+`systemctl start lighttpd` failed with "no unit file found".
+
+Mechanism: these packages are installed via `apt-get` inside the
+container's own writable layer, which is **not** persistent — only
+`/data/allsky` is. Once this add-on's own `.ha-install-complete` marker
+(which lives under `/data/allsky`, so it *does* survive) exists,
+`allsky-ha-first-run.sh` never runs `install.sh` again on a later
+container recreate, so none of these packages — nor the services that
+depend on them (the WebUI's lighttpd/php-fpm, logging's rsyslog, image
+processing's ffmpeg/imagemagick, etc.) — ever get reinstalled.
+
+Fix: bake the whole list into the Dockerfile image itself, the same way
+0.5.9 already did for `libopencv-dev`/`libusb-dev` — `lighttpd`,
+`php-fpm`, `php-gd`, `php-sqlite3`, `php-curl`, `php-zip`,
+`avahi-daemon`, `hwinfo`, `tree`, `i2c-tools`, `ffmpeg`, `lftp`,
+`imagemagick`, `sqlite3`, `bc`, `swig`, `rsyslog`, `libatlas-base-dev`,
+`python3-pip`, `python3-full`, `libgfortran5`, `libopenblas0-pthread`,
+and (arm64-only, from Raspberry Pi's own apt repo, same as
+`rpicam-apps-lite`) `python3-picamera2`. `install.sh`'s own
+`run_aptGet()` calls for these at first-run time become harmless no-ops
+now that the packages are already present; its own config/start steps
+(lighttpd config, PHP module enable, venv creation, etc.) are unaffected
+and still run exactly as before.
+
 ## 0.5.15
 
 **Segfault is fixed (confirmed by real hardware getting past that step
