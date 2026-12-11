@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.21
+
+**lighttpd and php-fpm both run correctly now (0.5.20), but the WebUI
+still returned 503 — a socket path mismatch between Debian's packaged
+lighttpd config and php8.2-fpm's own pool config.**
+
+Confirmed on real hardware: `lighttpd/error.log` showed
+`establishing connection failed: socket: unix:/run/php/php-fpm.sock:
+No such file or directory`, while `ps aux` and php-fpm's own log
+showed it genuinely running fine. Debian's packaged
+`fastcgi-php-fpm.conf` (enabled via `lighty-enable-mod`, not an Allsky
+template) points at the generic `/run/php/php-fpm.sock`, but
+`/etc/php/8.2/fpm/pool.d/www.conf` listens on the version-specific
+`/run/php/php8.2-fpm.sock` — the two never matched on this image.
+
+Fix: rewrite that socket path to the real one every boot, right after
+enabling the fastcgi-php-fpm lighttpd module (idempotent, same pattern
+as everything else in this history).
+
+Also noted for the next real-hardware test: `allsky.service` itself
+exits cleanly and immediately with "Stopping Allsky: Allsky settings
+need review" (not a crash) until Latitude/Longitude are set in the
+WebUI — `allsky-ha-watchdog` keeps restarting it every ~10s in the
+meantime, which is expected, if noisy, until that's done once in the
+WebUI.
+
 ## 0.5.20
 
 **The actual root cause behind the recurring "Address already in use" /

@@ -137,6 +137,20 @@ if [ -f "${REPO_LIGHTTPD_FILE}" ]; then
     rm -f "${LIGHTTPD_TMP}"
     sudo lighty-disable-mod fastcgi-php >/dev/null 2>&1
     sudo lighty-enable-mod fastcgi-php-fpm >/dev/null 2>&1
+    # 0.5.21 fix: Debian's packaged lighttpd fastcgi-php-fpm.conf (not an
+    # Allsky template — this is the package's own default, enabled by
+    # lighty-enable-mod above) points at the generic socket path
+    # "/run/php/php-fpm.sock", but php8.2-fpm's own pool config
+    # (/etc/php/8.2/fpm/pool.d/www.conf) listens on the version-specific
+    # "/run/php/php8.2-fpm.sock" — confirmed on real hardware: lighttpd
+    # ran fine, php-fpm ran fine, but the WebUI returned 503 because
+    # lighttpd could never connect to PHP ("No such file or directory"
+    # on the generic path). Point lighttpd at the real socket path.
+    # Idempotent; safe to run every boot, same as everything else here.
+    for f in /etc/lighttpd/conf-enabled/*fastcgi-php-fpm* /etc/lighttpd/conf-available/*fastcgi-php-fpm*; do
+        [ -f "$f" ] || continue
+        sudo sed -i 's#/run/php/php-fpm\.sock#/run/php/php8.2-fpm.sock#' "$f"
+    done
 fi
 
 # 0.5.20: `enable --now` for everything EXCEPT the services whose
