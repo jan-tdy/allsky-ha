@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.5.28
+
+**Capture kept failing with "failed to open file .../image-*.jpg" and
+"failed to acquire camera ... Device or resource busy" - because our
+own `systemctl` shim never actually killed the capture process on
+stop/restart, so duplicate `capture_RPi` processes piled up fighting
+over the one physical camera.**
+
+Root cause, found by hand-tracing real hardware: `allsky.sh`
+(`ExecStart` of `allsky.service`) deliberately traps away SIGTERM/
+SIGINT/SIGHUP (`trap "catch_signal" SIGTERM SIGINT SIGHUP` with
+`catch_signal() { return 0; }`) - it has its own stop mechanism, meant
+for a real systemd that eventually escalates to SIGKILL via
+`TimeoutStopSec`. Its direct child, the actual capture program
+(`capture_RPi`/`capture_ZWO`), runs in the *foreground* inside
+`allsky.sh`, blocking on it synchronously.
+
+Our `systemctl` shim's `do_stop()` only ever signalled the *one*
+tracked pid (`allsky.sh` itself). SIGKILLing a parent never propagates
+to its children - so killing `allsky.sh` merely orphaned the
+still-running `capture_RPi`, which kept the camera/DMA-heap device open
+forever. The next start then spawned a brand new `capture_RPi`
+alongside the orphaned old one, and both fought over the same physical
+camera - confirmed on real hardware (`pgrep -af capture_RPi` showing
+two separate PIDs, and a manual `strace` repro showing "Could not open
+any dmaHeap device" / "Device or resource busy" when a second instance
+tried to grab the camera the first was still holding).
+
+Fix: `do_start()` now launches each service with job control (`set -m`)
+so it gets its own process *group* (pgid == its own pid); `do_stop()`
+now signals that whole group (`kill -TERM/-KILL -- "-$pid"`) instead of
+just the one tracked pid, so a SIGKILL reaches every descendant,
+`capture_RPi` included. Reproduced and verified the exact
+parent-ignores-SIGTERM + foreground-child scenario in a sandbox before
+pushing: a plain single-pid `kill -KILL` left the child running; the
+process-group kill reliably killed both.
+
+If you're hitting this now on existing hardware, kill the orphaned
+processes once by hand before updating: `sudo pkill -9 -f capture_RPi`.
+
 ## 0.5.27
 
 **WebUI's "System Messages" Clear button did nothing. Same non-
