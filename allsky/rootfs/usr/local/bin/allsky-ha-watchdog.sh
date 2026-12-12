@@ -33,7 +33,24 @@ mkdir -p "$ENABLED_DIR"
 echo "[allsky-ha-watchdog] Starting; checking enabled services every ${CHECK_INTERVAL}s."
 
 while :; do
-    if [ -d "$ENABLED_DIR" ]; then
+    # 0.5.24: re-read the add-on's own `watchdog` option every
+    # iteration (not just once at startup), so toggling it in the
+    # add-on's configuration takes effect on the add-on's next restart
+    # without needing an image rebuild. Added after a user asked for
+    # this to be optional: clicking Allsky's own WebUI "Stop" button
+    # (as opposed to "Disable") only calls `systemctl stop`, so the
+    # service stays marked "enabled" here — without this toggle, this
+    # loop would start it right back up again within ~10s, fighting a
+    # plain manual Stop. "Restart" is unaffected either way, since it
+    # also calls "stop" then "start" itself. Default true (self-heals a
+    # crashed service after a fresh install/restart); turn off if you
+    # want Allsky's own Stop/Restart WebUI buttons to behave exactly as
+    # they do on a real Pi (no real systemd there to auto-restart
+    # anything either).
+    # shellcheck disable=SC1091
+    source /usr/local/bin/allsky-ha-options.sh 2>/dev/null
+
+    if [ "${ALLSKY_HA_WATCHDOG:-true}" = "true" ] && [ -d "$ENABLED_DIR" ]; then
         for marker in "$ENABLED_DIR"/*; do
             [ -e "$marker" ] || continue
             name="$(basename "$marker")"

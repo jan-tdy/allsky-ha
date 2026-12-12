@@ -94,6 +94,59 @@ if [ -d "${ALLSKY_HOME}/config_repo" ]; then
     sudo /usr/local/bin/systemctl daemon-reload 2>&1 | sed "s/^/[allsky-ha]   /"
 fi
 
+# 0.5.27: same story again, yet another file — install.sh's own
+# create_sudoers() (scripts/installUpgradeFunctions.sh) templates
+# config_repo/sudoers.repo -> /etc/sudoers.d/allsky once, during its own
+# one-time run. Without it, only the "allsky" user has passwordless
+# sudo (granted by this add-on's own Dockerfile) — the WebUI itself,
+# running as www-data, has NONE, even though dozens of Allsky's own PHP
+# pages call `sudo ...` as www-data: Stop/Start/Reload the allsky
+# service, clearing System Messages (includes/messageutil.php's
+# `sudo rm -f`), config backup/restore, WiFi/DHCP, i2c, etc.
+# /etc/sudoers.d is non-persistent — same bug class as everything else
+# in this history. Confirmed on real hardware: the WebUI's "System
+# Messages" Clear button silently did nothing, because www-data isn't
+# in sudoers so its `sudo rm -f` always failed. Regenerate it every
+# boot from Allsky's own persistent template, with the same `sed`
+# substitutions create_sudoers() uses, and validate with `visudo -cf`
+# before installing so a malformed file can never lock out sudo.
+REPO_SUDOERS_FILE="${ALLSKY_HOME}/config_repo/sudoers.repo"
+if [ -f "${REPO_SUDOERS_FILE}" ]; then
+    echo "[allsky-ha] Regenerating /etc/sudoers.d/allsky (www-data needs passwordless sudo for many WebUI actions; idempotent)."
+    ALLSKY_SCRIPTS="${ALLSKY_HOME}/scripts"
+    ALLSKY_UTILITIES="${ALLSKY_SCRIPTS}/utilities"
+    TMP_SUDOERS="/tmp/allsky-ha-sudoers.$$"
+    sed \
+        -e "s;XX_ALLSKY_OWNER_XX;allsky;" \
+        -e "s;XX_ALLSKY_SCRIPTS_XX;${ALLSKY_SCRIPTS};" \
+        -e "s;XX_ALLSKY_UTILITIES_XX;${ALLSKY_UTILITIES};" \
+        "${REPO_SUDOERS_FILE}" > "${TMP_SUDOERS}"
+    if sudo visudo -cf "${TMP_SUDOERS}" >/dev/null 2>&1; then
+        sudo install -m 0644 "${TMP_SUDOERS}" /etc/sudoers.d/allsky
+    else
+        echo "[allsky-ha] ERROR: generated sudoers file failed validation; leaving /etc/sudoers.d/allsky untouched." >&2
+    fi
+    rm -f "${TMP_SUDOERS}"
+fi
+
+# 0.5.26: same story again, yet another file — install.sh's own
+# create_allsky_logs() (install.sh) chmod 664 + chgrp's
+# /var/log/allsky.log and /var/log/allskyperiodic.log once, during its
+# own one-time run, so the WebUI (running as www-data, a different
+# user/group than "allsky") can read them on the System -> Logs page.
+# /var/log is non-persistent — same bug class as everything else in
+# this history. Confirmed on real hardware: the WebUI's own Logs page
+# showed "Unable to read the log file. Check file path and permissions
+# for the web server user." rsyslog (started above) recreates these
+# files itself on its own first write after a container recreate, with
+# its own default (more restrictive) permissions — touch+chmod+chgrp
+# them here too, every boot, so www-data can always read them
+# regardless of whether rsyslog has written to them yet this boot.
+echo "[allsky-ha] Fixing /var/log/allsky*.log permissions so the WebUI (www-data) can read them (idempotent)."
+sudo touch /var/log/allsky.log /var/log/allskyperiodic.log
+sudo chmod 664 /var/log/allsky.log /var/log/allskyperiodic.log
+sudo chgrp allsky /var/log/allsky.log /var/log/allskyperiodic.log
+
 # 0.5.22: same story again, different file — src/Makefile's own
 # `install` target (run once by install.sh's install_dependencies_etc()
 # via `make -C src install`) copies capture_RPi/capture_ZWO/keogram/

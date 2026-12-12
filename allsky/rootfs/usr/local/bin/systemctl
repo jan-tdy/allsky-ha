@@ -232,6 +232,17 @@ do_start() {
     [ -n "$pidfile_directive" ] && rm -f "$pidfile_directive"
 
     : > "$(log_path "$name")"
+    # 0.5.28 fix: enable job control (`set -m`) before backgrounding, so
+    # this job becomes its own process GROUP (pgid == its own pid) —
+    # see do_stop()'s own comment for why that matters: without it,
+    # SIGKILLing this one tracked pid does not touch any of its own
+    # children, so a child that outlives its parent (like Allsky's own
+    # capture_RPi, which runs in the foreground inside allsky.sh) is
+    # merely orphaned, not killed, and keeps running (and keeps holding
+    # the camera) forever. `set -m` has no effect on anything already
+    # backgrounded before this line, and produces no extra output in a
+    # non-interactive script (verified directly in this sandbox).
+    set -m
     ( run_as "$user" "$workdir" -- sh -c "$exec_start" ) >>"$(log_path "$name")" 2>&1 &
     pid=$!
     disown "$pid" 2>/dev/null
@@ -263,12 +274,55 @@ do_stop() {
     name="$(normalize_name "$1")"
     pid="$(tracked_pid "$name")"
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        # 0.5.28 fix: signal the WHOLE process GROUP (negative pid), not
+        # just this one tracked pid. do_start() now launches each
+        # service in its own process group (`set -m` job control) so
+        # this works. Needed because Allsky's own allsky.sh (ExecStart
+        # for allsky.service) deliberately traps away SIGTERM/SIGINT/
+        # SIGHUP — it has its own stop mechanism, meant for a REAL
+        # systemd that eventually escalates to SIGKILL via
+        # TimeoutStopSec — AND its direct child, the actual capture
+        # program (capture_RPi/capture_ZWO), runs in the FOREGROUND
+        # inside allsky.sh, blocking on it synchronously. SIGKILLing
+        # only allsky.sh's own single pid (as this code did before)
+        # killed the parent but merely ORPHANED that still-running
+        # child — a SIGKILL sent to one process never propagates to its
+        # children — which then kept running and kept holding the
+        # camera/DMA-heap device forever. Confirmed on real hardware as
+        # the root cause of persistent "failed to open file
+        # .../image-*.jpg" / "failed to acquire camera ... Device or
+        # resource busy" capture errors: TWO (or more) orphaned
+        # capture_RPi processes accumulating over repeated stop/start or
+        # watchdog-restart cycles, all fighting over the one physical
+        # camera. Reproduced and verified the parent-ignores-SIGTERM +
+        # foreground-child scenario directly in this sandbox before
+        # pushing: a plain `kill -KILL "$pid"` left the child running;
+        # `kill -KILL -- "-$pid"` (process group) killed both.
+        #
+        # Codex review caught a real edge case in this: for a PIDFile=
+        # daemon (Type=forking, e.g. lighttpd), tracked_pid() returns
+        # the DAEMON's own self-reported pid after it double-forks —
+        # not the pid `set -m` gave its process group at launch. If
+        # that daemon's own double-fork doesn't also call setsid() (so
+        # its pid doesn't equal its own pgid), "-$pid" would target a
+        # process group that doesn't match any real group, silently
+        # missing it (kill returns ESRCH, swallowed by 2>/dev/null) and
+        # leaving the real daemon running. Signal BOTH forms every
+        # time — plain "$pid" (always correct for a single process,
+        # whatever its pgid actually is) AND "-$pid" (correct for the
+        # job-control-group case this fix targets) — each is a no-op
+        # if its target doesn't exist, so sending both is always safe
+        # and covers either case.
         kill -TERM "$pid" 2>/dev/null
+        kill -TERM -- "-$pid" 2>/dev/null
         for _ in 1 2 3 4 5 6 7 8 9 10; do
             kill -0 "$pid" 2>/dev/null || break
             sleep 0.5
         done
-        kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null
+        if kill -0 "$pid" 2>/dev/null; then
+            kill -KILL "$pid" 2>/dev/null
+            kill -KILL -- "-$pid" 2>/dev/null
+        fi
     fi
     rm -f "$(pidfile_path "$name")"
 
@@ -283,7 +337,9 @@ do_stop() {
     # needed ("Address already in use" / "Another FPM instance seems to
     # already listen"). pkill -f against the exact ExecStart= string is
     # a safety net regardless of whether the pid-based kill above found
-    # anything real to act on.
+    # anything real to act on. (This still only matches allsky.sh itself,
+    # not capture_RPi — it's a backstop for the ExecStart process, not a
+    # substitute for the 0.5.28 process-group kill above.)
     unit_file="$(find_unit_file "$name" 2>/dev/null)"
     if [ -n "${unit_file:-}" ]; then
         exec_start="$(unit_get "$unit_file" ExecStart)"

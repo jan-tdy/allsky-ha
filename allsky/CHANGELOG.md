@@ -1,5 +1,137 @@
 # Changelog
 
+## 0.5.28
+
+**Capture kept failing with "failed to open file .../image-*.jpg" and
+"failed to acquire camera ... Device or resource busy" - because our
+own `systemctl` shim never actually killed the capture process on
+stop/restart, so duplicate `capture_RPi` processes piled up fighting
+over the one physical camera.**
+
+Root cause, found by hand-tracing real hardware: `allsky.sh`
+(`ExecStart` of `allsky.service`) deliberately traps away SIGTERM/
+SIGINT/SIGHUP (`trap "catch_signal" SIGTERM SIGINT SIGHUP` with
+`catch_signal() { return 0; }`) - it has its own stop mechanism, meant
+for a real systemd that eventually escalates to SIGKILL via
+`TimeoutStopSec`. Its direct child, the actual capture program
+(`capture_RPi`/`capture_ZWO`), runs in the *foreground* inside
+`allsky.sh`, blocking on it synchronously.
+
+Our `systemctl` shim's `do_stop()` only ever signalled the *one*
+tracked pid (`allsky.sh` itself). SIGKILLing a parent never propagates
+to its children - so killing `allsky.sh` merely orphaned the
+still-running `capture_RPi`, which kept the camera/DMA-heap device open
+forever. The next start then spawned a brand new `capture_RPi`
+alongside the orphaned old one, and both fought over the same physical
+camera - confirmed on real hardware (`pgrep -af capture_RPi` showing
+two separate PIDs, and a manual `strace` repro showing "Could not open
+any dmaHeap device" / "Device or resource busy" when a second instance
+tried to grab the camera the first was still holding).
+
+Fix: `do_start()` now launches each service with job control (`set -m`)
+so it gets its own process *group* (pgid == its own pid); `do_stop()`
+now signals that whole group (`kill -TERM/-KILL -- "-$pid"`) instead of
+just the one tracked pid, so a SIGKILL reaches every descendant,
+`capture_RPi` included. Reproduced and verified the exact
+parent-ignores-SIGTERM + foreground-child scenario in a sandbox before
+pushing: a plain single-pid `kill -KILL` left the child running; the
+process-group kill reliably killed both.
+
+If you're hitting this now on existing hardware, kill the orphaned
+processes once by hand before updating: `sudo pkill -9 -f capture_RPi`.
+
+## 0.5.27
+
+**WebUI's "System Messages" Clear button did nothing. Same non-
+persistence bug, this time for sudo itself.**
+
+`install.sh`'s own `create_sudoers()` templates `config_repo/
+sudoers.repo` into `/etc/sudoers.d/allsky` once, during its own
+one-time run, granting the `allsky` user full passwordless sudo AND
+`www-data` (the webserver) passwordless sudo for the dozens of specific
+commands Allsky's own PHP pages run as `www-data` via `sudo` (Stop/
+Start/Reload the allsky service, `includes/messageutil.php`'s
+`sudo rm -f` to clear System Messages, config backup/restore, WiFi/
+DHCP, i2c, etc). This add-on's own Dockerfile only ever granted
+passwordless sudo to the `allsky` user, never to `www-data` - and since
+`/etc/sudoers.d` is non-persistent (container writable layer), even if
+it had been granted once it would be lost on every container recreate.
+Same bug class as everything else in this history.
+
+Real-hardware symptom: the WebUI's "System Messages" Clear button
+silently did nothing - its `sudo rm -f` always failed because
+`www-data` has no sudo access at all.
+
+Fix: regenerate `/etc/sudoers.d/allsky` every boot from Allsky's own
+persistent `config_repo/sudoers.repo` template, with the same `sed`
+substitutions `create_sudoers()` uses, validated with `visudo -cf`
+before being installed so a malformed file can never lock out sudo.
+
+## 0.5.26
+
+**WebUI's own System -> Logs page: "Unable to read the log file. Check
+file path and permissions for the web server user." Same non-
+persistence bug, one more file (pair).**
+
+`install.sh`'s own `create_allsky_logs()` `chmod 664` +
+`chgrp allsky`'s `/var/log/allsky.log` and `/var/log/allskyperiodic.log`
+once, during its own one-time run, so the WebUI (running as `www-data`,
+a different user/group than `allsky`) can read them. `/var/log` is
+non-persistent, same bug class as everything else in this history:
+`rsyslog` recreates these files itself on its own first write after a
+container recreate, with its own default, more restrictive
+permissions.
+
+Fix: `touch` + `chmod 664` + `chgrp allsky` both log files every boot,
+regardless of whether `rsyslog` has written to them yet.
+
+## 0.5.25
+
+**0.5.23 fixed missing CSS/JS under Ingress, but saving Settings then
+gave "404: Not Found" — the same Ingress sub-path problem, in HTTP
+redirects this time, not page content.**
+
+Confirmed on real hardware after a Settings save. Allsky's own
+`redirect()` helper (`html/includes/functions.php`) sends the browser's
+*next* request to a root-relative URL too, two different ways:
+
+- a plain `Location: /index.php?...` HTTP header (normal 302, or the
+  AJAX "custom 278" variant) — the 0.5.23 fix only rewrote HTML body
+  content, never touched HTTP headers, so this still broke under
+  Ingress exactly like the CSS/JS did.
+- a JSON body `{"redirect": "/index.php?...", "message": ...}` (the
+  AJAX `useJsonForAjax` variant, which Allsky's own JavaScript reads
+  and navigates to directly) — invisible to the HTML-only rewrite,
+  since its `Content-Type` is `application/json`.
+
+Both are now rewritten too, from the same prepend script, each scoped
+narrowly: the `Location` header only when it's genuinely root-relative
+(never touches an already-absolute or protocol-relative URL), and the
+JSON case only rewrites the specific `redirect` field — any other JSON
+API response (`execute.php` and friends) is left completely untouched.
+Verified the JSON-rewrite logic directly (including that a `message`
+field that happens to contain a path-like string is correctly left
+alone).
+
+## 0.5.24
+
+**Made `allsky-ha-watchdog`'s auto-restart optional.**
+
+It restarts anything "enabled" that isn't running, every ~10 seconds —
+needed since there's no real systemd here to do that on its own. But
+that also means clicking Allsky's own WebUI "Stop" button (as opposed
+to "Disable") only calls `systemctl stop`, which doesn't clear the
+"enabled" marker — so the watchdog was undoing a plain manual Stop
+within ~10 seconds, fighting the WebUI's own button.
+
+Added a `watchdog` add-on option (default `true`, so a fresh install
+still self-heals on its own). Turn it off if you want Allsky's own
+Stop/Restart WebUI buttons to behave exactly as they do on a real Pi
+(which also has no systemd auto-restarting anything crashed or
+stopped). This only affects the ongoing auto-heal loop — the initial
+start of enabled services at container boot is handled separately in
+`allsky-ha-first-run.sh` and isn't affected by this option.
+
 ## 0.5.23
 
 **WebUI loaded (0.5.22), but with zero CSS/JS when opened from Home
