@@ -96,6 +96,34 @@ if [ ! -x "${REAL_BIN}" ]; then
     exit 127
 fi
 
+# 0.5.31 fix: 0.5.30 made REAL_BIN setuid-root with NO file capabilities
+# (see Dockerfile's own comment on that fix), so it now writes its
+# output file as root — and root's own default umask (022) makes that a
+# plain 644 (rw-r--r--) file: the owning user (root) can read/write it,
+# but the "allsky" GROUP only gets read. Allsky's own saveImage.sh then
+# does an in-place rewrite of that exact file (`convert "$IMG" ...
+# "$IMG"`, its "stretch" step) running as the plain, non-root "allsky"
+# user — which can open the file for reading (group read access is
+# enough) but fails to reopen it for WRITING back to the same path,
+# since the "allsky" group has no write bit on a plain 644 file.
+# Confirmed on real hardware: every single capture succeeded (no more
+# "failed to open file"), but saveImage.sh's convert step then failed
+# on EVERY one with "unable to open image ... Invalid argument" and
+# "ERROR: Unable to stretch image; not saving" — so the final image.jpg
+# the WebUI serves never updated, even though capture itself was fixed.
+# Reproduced directly: convert succeeded when writing to a DIFFERENT
+# destination, and failed with the identical error only when asked to
+# overwrite the same 644 root-owned file in place.
+#
+# Fix: set a permissive umask (002) here, in THIS wrapper, before
+# exec'ing REAL_BIN. umask is a plain process attribute — it is NOT
+# reset by a setuid transition, so it carries through to the real,
+# privileged binary's own file creation, making its new files 664
+# (rw-rw-r--) instead of 644. The "allsky" group (which the "allsky"
+# user, running saveImage.sh, belongs to) then has write access too,
+# letting the in-place convert succeed.
+umask 002
+
 export LIBCAMERA_LOG_LEVELS="*:ERROR"
 
 "${REAL_BIN}" "$@" 2>&1 | sed -u 's/\x1b\[[0-9;]*m//g' | \

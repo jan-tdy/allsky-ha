@@ -16,6 +16,14 @@ if [ ! -x "${REAL_BIN}" ]; then
     exit 127
 fi
 
+# 0.5.31 fix: same reasoning as rpicam-still's own umask fix in this same
+# directory — read that one's comment for the full story. REAL_BIN is
+# setuid-root with no file capabilities (0.5.30), so without this it
+# would create its output file as plain 644 (root-writable only), which
+# breaks Allsky's own saveImage.sh in-place `convert` rewrite of that
+# same file (running as the unprivileged "allsky" user).
+umask 002
+
 # 0.5.14 fix: rpicam-apps colorizes verbose severity labels with ANSI
 # escape codes even when piped (confirmed on real hardware, see
 # rpicam-still's own comment) — strip them before the severity match.
