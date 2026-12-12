@@ -168,6 +168,29 @@ if [ -x "${ALLSKY_HOME}/src/sunwait" ]; then
     sudo install "${ALLSKY_HOME}/src/sunwait" /usr/bin/sunwait 2>&1 | sed "s/^/[allsky-ha]   /"
 fi
 
+# 0.5.32: pre-install `gpiod` into Allsky's own persistent venv.
+# scripts/modules/allsky_shared.py (imported by every module, including
+# ones with nothing to do with GPIO) unconditionally does `import
+# board` (Adafruit Blinka). The FIRST time that runs, Blinka's own
+# platformdetect notices `gpiod` (its actual GPIO backend on Linux)
+# isn't installed and offers an INTERACTIVE "Install them into the
+# current Python environment? [Y/n]" prompt on stdin — confirmed on
+# real hardware. Allsky's own Module Manager calls this non-
+# interactively (a PHP-spawned Python process with no TTY attached), so
+# that prompt can only hang or fail, turning any module install into a
+# generic "Failed to install <module>" in the WebUI with no useful
+# detail. Installing gpiod into the venv ourselves, ahead of time, means
+# Blinka's own check always finds it already there and this prompt
+# never triggers. ${ALLSKY_HOME}/venv is itself persistent (under
+# /data), so this is a one-time cost per venv, not per boot — but pip
+# itself is the cheapest possible way to check "is this already
+# installed", so running it unconditionally every boot (same pattern as
+# everything else in this file) costs nothing once it's already there.
+if [ -x "${ALLSKY_HOME}/venv/bin/pip" ]; then
+    echo "[allsky-ha] Ensuring 'gpiod' is installed in Allsky's venv (idempotent; Blinka/board otherwise prompts interactively on first use, which hangs non-interactive callers like the Module Manager)."
+    "${ALLSKY_HOME}/venv/bin/pip" install --quiet 'gpiod>=2.2.2,<3' 2>&1 | sed "s/^/[allsky-ha]   /"
+fi
+
 # 0.5.19: same story, different file — Allsky's own lighttpd vhost
 # config (create_lighttpd_config_file() in installUpgradeFunctions.sh)
 # is ALSO written straight to /etc/lighttpd/lighttpd.conf by install.sh,

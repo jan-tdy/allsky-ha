@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.5.32
+
+**Module Manager failed to install ANY module ("Failed to install
+X") - unrelated to capture, this is Allsky's own Python module
+system.**
+
+Every module imports `scripts/modules/allsky_shared.py`, which
+unconditionally does `import board` (Adafruit Blinka), regardless of
+whether the specific module actually needs GPIO. Confirmed on real
+hardware: this failed with `NotImplementedError: adafruit-
+platformdetect ... was unable to identify the board`. Root cause:
+Blinka's own board autodetection reads `/proc/device-tree/model`,
+which does not exist in this container at all (HA Supervisor/Docker
+doesn't expose it, even with `full_access`), even though
+`/proc/cpuinfo` (which Blinka doesn't check for this) correctly shows
+the real "Raspberry Pi 5" model the whole time.
+
+A second, compounding issue: even once Blinka's board detection is
+fixed, its first real use also wants to install its own `gpiod`
+dependency, and does so via an INTERACTIVE "Install them into the
+current Python environment? [Y/n]" prompt - which hangs/fails when
+triggered non-interactively, as Allsky's own Module Manager does (a
+PHP-spawned Python process with no TTY).
+
+Fix: set `BLINKA_FORCECHIP=BCM2712` / `BLINKA_FORCEBOARD=RASPBERRY_PI_5`
+(Blinka's own documented override to skip autodetection) as container-
+wide environment variables, and pre-install `gpiod` into Allsky's own
+persistent venv every boot (idempotent - pip is a no-op once it's
+already there), so Blinka's own check never finds it missing and never
+prompts. Verified directly: `import board` failed without these and
+succeeded with them, on the same hardware, in the same container.
+
 ## 0.5.31
 
 **0.5.30 fixed capture itself, but the WebUI's Live View still never
