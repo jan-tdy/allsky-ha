@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.5.30
+
+**The actual root cause of "failed to open file .../image-*.jpg" /
+"maximum number of consecutive errors of 5 reached" - every single
+capture, 100% reproducible. Not a permissions, duplicate-process or
+disk-space issue after all: this project's own `setcap` + `setuid`
+combination on rpicam-still silently stripped it down to a single
+capability, losing CAP_DAC_OVERRIDE.**
+
+Found by hand-tracing on real hardware after exhausting every other
+theory (directory permissions, disk/inode space, duplicate capture_RPi
+processes, this add-on's own rpicam-still wrapper shim, mount options)
+- confirmed with `strace`, confirmed by running the real binary
+directly (bypassing this add-on's own wrapper shim entirely) with the
+identical failure, and finally confirmed with a standalone C test
+binary reproducing the exact capability transition in isolation.
+
+Root cause: since 0.5.2, this project's Dockerfile has run BOTH
+`setcap cap_dac_read_search+ep` AND `chmod u+s` (setuid root) on
+rpicam-still/libcamera-still, believing both together were strictly
+safer ("belt and suspenders") than either alone. Per `capabilities(7)`'s
+execve() transition rules, a binary carrying ANY explicit file
+capabilities does NOT get the classic "plain setuid-root inherits the
+full capability bounding set" behavior - its capability set becomes
+EXACTLY what the file lists (here, only `cap_dac_read_search`) and
+nothing else, even with euid 0. Verified directly: a standalone test
+binary with setuid alone got the full capability set (`CapEff`
+included `CAP_DAC_OVERRIDE`); the identical binary with setuid +
+`setcap cap_dac_read_search` got `CapEff = cap_dac_read_search` ONLY -
+`CAP_DAC_OVERRIDE` entirely absent.
+
+That silently worked for `/dev/dma_heap/*` (mode 0600, owned
+`root:root`): euid 0 IS that owner, so plain owner permission bits
+already grant access, no capability needed at all. It silently did NOT
+work for writing to Allsky's own `${ALLSKY_HOME}/tmp/current_images/`
+(owned `allsky:www-data`, not root): euid 0 is neither that owner nor
+in that group, so access fell to the directory's "other" permission
+bits (`r-x`, no write) - and without `CAP_DAC_OVERRIDE` actually
+present, root got denied exactly like any other non-owning user. This
+is why capture always got as far as "Still capture image received"
+(camera/dma_heap access always worked) and then failed to write the
+output file, every single time, on every single capture.
+
+Fix: drop the `setcap` call entirely, keep only `chmod u+s`. A binary
+with no file capabilities at all gets the full capability bounding set
+on exec via the classic setuid-root behavior, which already includes
+`CAP_DAC_OVERRIDE` (one of Docker's default 14 capabilities) - covering
+both the dma_heap `O_RDWR` open and writing Allsky's own output images
+with a single, simpler mechanism.
+
 ## 0.5.29
 
 **WebUI's Start/Stop/Restart buttons for Allsky failed with systemd's
