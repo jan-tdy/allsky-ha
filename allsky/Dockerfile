@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.5.31" \
+LABEL io.hass.version="0.5.32" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -14,7 +14,26 @@ ENV DEBIAN_FRONTEND=noninteractive \
     ALLSKY_HOME=/home/allsky/allsky \
     LANG=en_US.UTF-8 \
     LANGUAGE=en_US:en \
-    LC_ALL=en_US.UTF-8
+    LC_ALL=en_US.UTF-8 \
+    BLINKA_FORCECHIP=BCM2712 \
+    BLINKA_FORCEBOARD=RASPBERRY_PI_5
+# BLINKA_FORCECHIP/BLINKA_FORCEBOARD (0.5.32): Allsky's own Module
+# Manager (html/includes/moduleinstallerutil.php) failed to install ANY
+# module with a Python traceback from `import board` (Adafruit Blinka,
+# imported unconditionally by scripts/modules/allsky_shared.py, which
+# every module imports): "NotImplementedError: adafruit-platformdetect
+# ... was unable to identify the board". Confirmed on real hardware:
+# Blinka's own board-autodetection reads /proc/device-tree/model, which
+# does not exist in this container at all (HA Supervisor/Docker doesn't
+# expose it, even with full_access), even though /proc/cpuinfo (which
+# Blinka doesn't check for this) correctly shows "Model: Raspberry Pi 5
+# Model B Rev 1.1" the whole time. These two env vars are Blinka's own
+# documented override mechanism to skip autodetection entirely and
+# assume a specific board/chip — confirmed directly: `import board`
+# failed without them and succeeded with them, on the same hardware, in
+# the same container. Harmless on amd64 (no module that imports `board`
+# does anything GPIO-specific without real Pi hardware to act on
+# anyway).
 
 # --- base OS -----------------------------------------------------------------
 # NOTE, history: this image used to run systemd as PID 1, on the theory
