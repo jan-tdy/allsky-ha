@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.5.31
+
+**0.5.30 fixed capture itself, but the WebUI's Live View still never
+updated: saveImage.sh's own in-place "stretch" step
+(`convert "$IMG" ... "$IMG"`) failed on EVERY image with "unable to
+open image ... Invalid argument" / "ERROR: Unable to stretch image;
+not saving."**
+
+Direct side effect of 0.5.30's own fix: `rpicam-still` now runs
+setuid-root with no file capabilities, so it writes its output file as
+root, and root's default umask (022) makes that a plain 644
+(`rw-r--r--`) file - the owning user (root) can read/write it, but the
+"allsky" group only gets read. Allsky's own saveImage.sh then rewrites
+that exact file in place (`convert "$IMG" -sigmoidal-contrast ...
+"$IMG"`) running as the plain, unprivileged "allsky" user, which can
+open the file for reading (group read is enough) but cannot reopen it
+for writing back to the same path, since a plain 644 file's group has
+no write bit at all.
+
+Confirmed on real hardware: every single capture succeeded after
+0.5.30 (no more "failed to open file"), but the stretch step then
+failed on every one of them, so `image.jpg` - the file the WebUI's
+Live View actually serves - never updated past its startup placeholder
+image, even though real captures were piling up successfully as
+`image-*.jpg`. Reproduced directly: `convert` writing to a *different*
+destination succeeded on the exact same source file; only overwriting
+it in place, as saveImage.sh does, failed.
+
+Fix: set a permissive `umask 002` in this add-on's own
+`rpicam-still`/`libcamera-still` wrapper shims, before exec'ing the
+real, setuid-root binary. umask is a plain process attribute - it is
+NOT reset by a setuid transition, so it carries through to the real
+binary's own file creation, making its new files 664 (`rw-rw-r--`)
+instead of 644. The "allsky" group (which the "allsky" user, running
+saveImage.sh, belongs to) then has write access too, letting the
+in-place convert succeed.
+
+If you're hitting this now on existing hardware, fix the already-
+captured files once by hand: `chmod 664 /data/allsky/tmp/current_images/image-*.jpg`.
+
 ## 0.5.30
 
 **The actual root cause of "failed to open file .../image-*.jpg" /
