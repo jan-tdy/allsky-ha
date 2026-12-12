@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.33
+
+**`allsky_shared.py`'s `set_permissions()` spammed
+`PermissionError: [Errno 1] Operation not permitted` on `os.chown(...)`
+for `tmp/extra`, `tmp/extra/allsky_camera.json`, `tmp/overlaydebug.txt`
+on every single capture.**
+
+Called constantly by the flow/module system (every capture, via
+`saveImage.sh` -> `flow-runner.py`), `set_permissions()` does
+`os.chown(file_name, -1, gid)` to set a file's GROUP to `www-data`
+(`ALLSKY_WEBSERVER_GROUP`) without changing its owner. POSIX allows an
+unprivileged, non-root file OWNER to change a file's group, but only to
+a group that process is ITSELF a member of. This add-on's own "allsky"
+user, created with no extra groups, was never a `www-data` member - on
+real Raspberry Pi OS this is never an issue because the default user
+(e.g. "pi") comes pre-configured as a member of a long list of groups,
+`www-data` included, as an ambient assumption Allsky's own runtime code
+relies on without ever setting it up itself.
+
+Fix: create the "allsky" user as a member of "www-data" too, mirroring
+Raspberry Pi OS's own real-world default.
+
+If you're hitting this now on existing hardware, fix it immediately
+without waiting for the image rebuild: `sudo usermod -aG www-data allsky`
+then restart `allsky.service`.
+
 ## 0.5.32
 
 **Module Manager failed to install ANY module ("Failed to install
