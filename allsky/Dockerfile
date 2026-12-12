@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.5.32" \
+LABEL io.hass.version="0.5.33" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -319,7 +319,25 @@ RUN set -eux; \
 # install.sh assumes a regular user with passwordless sudo (the normal
 # Raspberry Pi OS setup), not root — it writes to $HOME, enables services
 # via `sudo systemctl` (our shim, see above), etc.
-RUN useradd -m -s /bin/bash allsky \
+#
+# `-G www-data` (0.5.33): on real Raspberry Pi OS, the default user
+# (e.g. "pi") comes pre-configured as a member of a long list of groups,
+# www-data included — not something install.sh itself ever sets up, just
+# an ambient assumption its own runtime code relies on. Confirmed on
+# real hardware: scripts/modules/allsky_shared.py's set_permissions(),
+# called constantly by the flow/module system (every capture, via
+# saveImage.sh -> flow-runner.py), does `os.chown(file_name, -1, gid)`
+# to set a file's GROUP to www-data (ALLSKY_WEBSERVER_GROUP) without
+# changing its owner — POSIX allows an unprivileged, non-root file OWNER
+# to change a file's group, but only to a group that process is ITSELF
+# a member of. Our own "allsky" user, created here with no extra groups,
+# was never a www-data member, so every one of these calls failed with
+# "PermissionError: [Errno 1] Operation not permitted", spamming
+# tracebacks into allsky's own log on every single capture. Adding
+# "allsky" to "www-data" here mirrors Raspberry Pi OS's own real-world
+# default and fixes this at the root, the same way a real Pi install
+# never hits it in the first place.
+RUN useradd -m -s /bin/bash -G www-data allsky \
     && echo "allsky ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/allsky \
     && chmod 0440 /etc/sudoers.d/allsky
 
