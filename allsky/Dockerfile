@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.5.29" \
+LABEL io.hass.version="0.5.30" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -222,7 +222,6 @@ RUN set -eux; \
                    libcamera-hello libcamera-raw; do \
             path="$(command -v "${bin}" || true)"; \
             if [ -n "${path}" ]; then \
-                setcap cap_dac_read_search+ep "${path}"; \
                 chmod u+s "${path}"; \
             fi; \
         done; \
@@ -245,19 +244,46 @@ RUN set -eux; \
 # internal DmaBufAllocator, and it opens dma_heap nodes O_RDWR, not
 # O_RDONLY. CAP_DAC_READ_SEARCH only bypasses READ permission checks, so
 # it fixes libcamera's own (O_RDONLY) path but not rpicam-apps's (O_RDWR)
-# one. CAP_DAC_OVERRIDE would bypass both, but HA Supervisor doesn't
-# accept that capability at all (see config.yaml's own comment).
+# one.
 #
-# Fix: `chmod u+s` (setuid root) on these same binaries. A setuid-root
-# process runs with euid 0, which gets the full DAC bypass (read *and*
-# write) root always has in a container by default (CAP_DAC_OVERRIDE is
-# one of Docker's default 14 capabilities, not something that needs to
-# be requested via config.yaml's `privileged:` list at all) — so this
-# works regardless of Supervisor's capability allowlist. setcap is kept
-# alongside it as a fallback for libcamera's own O_RDONLY path specifically
-# (still requires `DAC_READ_SEARCH` in config.yaml's `privileged:` list),
-# in case setuid ever doesn't apply (e.g. a `nosuid` mount) — belt and
-# suspenders, since this exact area has repeatedly surprised us.
+# Fix: `chmod u+s` (setuid root) on these same binaries, WITHOUT also
+# setcap'ing them (0.5.30, real hardware testing — see CHANGELOG.md).
+# This project's history (0.5.2 through 0.5.28) combined `setcap
+# cap_dac_read_search+ep` *and* `chmod u+s` on the same binary, believing
+# both together were strictly safer ("belt and suspenders") than either
+# alone. That combination was itself the bug, and it was a bad one:
+# per capabilities(7)'s execve() transition rules, a binary that carries
+# ANY explicit file capabilities does NOT get the classic "plain
+# setuid-root inherits the full capability bounding set" behavior at
+# all — its permitted/effective capability sets become EXACTLY the
+# file's own listed capabilities (here, only cap_dac_read_search) AND
+# NOTHING ELSE, even though the process's euid is still 0. So this
+# binary ran as euid 0 with CAP_DAC_OVERRIDE actually absent from its
+# capability set the entire time. That silently happened to work for
+# /dev/dma_heap/* (mode 0600, owned root:root): euid 0 IS the file's
+# owner, so plain owner permission bits already grant access with no
+# capability needed at all, regardless of what's actually in the
+# process's capability set. It silently did NOT work for writing/
+# creating files in Allsky's own ${ALLSKY_HOME}/tmp/current_images/
+# (owned allsky:www-data, not root): euid 0 is neither that owner nor
+# in that group, so access fell through to the directory's "other" bits
+# (r-x, no write) — and WITHOUT CAP_DAC_OVERRIDE in its actual
+# (capability-limited) set, root got denied exactly like any other
+# non-owning user would. Confirmed directly on real hardware: capture
+# reliably got as far as "Still capture image received" (camera/
+# dma_heap access via owner-match always worked) and then failed with
+# "ERROR: *** failed to open file .../image-*.jpg ***" on EVERY single
+# capture — reproduced with `strace`, and independently confirmed by
+# running the real (setcap+setuid) binary directly, bypassing this
+# add-on's own rpicam-still wrapper shim entirely, with the identical
+# failure. Removing the setcap call restores the classic, unqualified
+# setuid-root behavior: no file capabilities at all means the kernel
+# grants the full capability bounding set on exec, which already
+# includes CAP_DAC_OVERRIDE (one of Docker's default 14 capabilities,
+# not something that needs to be requested via config.yaml's
+# `privileged:` list at all) — covering both the dma_heap O_RDWR open
+# AND writing Allsky's own output images, with a single, simpler
+# mechanism.
 #
 # This also covers Allsky's own nightly capture, not just install.sh's
 # one-off camera probe: confirmed against upstream AllskyTeam/allsky's
