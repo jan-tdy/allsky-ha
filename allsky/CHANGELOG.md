@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.29
+
+**WebUI's Start/Stop/Restart buttons for Allsky failed with systemd's
+own real error: "System has not been booted with systemd as init
+system (PID 1). Can't operate. Failed to connect to bus: Host is
+down."**
+
+Root cause: Allsky's own WebUI (`html/includes/allskySettings.php`)
+hardcodes the *absolute path* `sudo /bin/systemctl ...` for its Start/
+Stop/Restart buttons, bypassing `$PATH` entirely. One of this image's
+apt packages pulls in the real `systemd` package as a transitive
+dependency, which installs a REAL `systemctl` binary at
+`/usr/bin/systemctl` (== `/bin/systemctl`, Debian's `/bin` is a symlink
+to `/usr/bin`). That real binary sat right next to our own shim at
+`/usr/local/bin/systemctl` - our shim wins for anything that resolves
+`systemctl` via `$PATH` (it comes first), but Allsky's own hardcoded
+absolute-path calls went straight to the real, non-functional binary
+instead, which of course fails immediately since there's no real
+systemd running in this container.
+
+Fix: after all apt packages are installed, forcibly symlink
+`/usr/bin/systemctl` and `/bin/systemctl` to our own shim, so every
+caller gets it - whether it resolves `systemctl` via `$PATH` or calls
+an absolute path directly.
+
 ## 0.5.28
 
 **Capture kept failing with "failed to open file .../image-*.jpg" and

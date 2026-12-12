@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.5.28" \
+LABEL io.hass.version="0.5.29" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -309,5 +309,25 @@ RUN chmod +x /usr/local/bin/whiptail \
                 /var/log/allsky-ha-services \
     && touch /var/log/allsky-ha-first-run.log \
     && chown allsky:allsky /var/log/allsky-ha-first-run.log
+
+# 0.5.29 fix: force /usr/bin/systemctl (== /bin/systemctl, Debian's /bin is
+# a symlink to /usr/bin) to be OUR shim, not whatever real systemd
+# binary one of the apt packages installed above pulled in as a
+# transitive dependency. Allsky's own WebUI (html/includes/
+# allskySettings.php's Start/Stop/Restart buttons) hardcodes the
+# ABSOLUTE path `sudo /bin/systemctl ...`, bypassing $PATH entirely —
+# so having our shim win on $PATH lookup (/usr/local/bin before
+# /usr/bin, already true) was never enough for THIS specific caller.
+# Confirmed on real hardware: clicking "Start" in the WebUI after
+# allsky.service self-stopped (its own "max consecutive errors reached"
+# logic) failed with systemd's own real error: "System has not been
+# booted with systemd as init system (PID 1). Can't operate. Failed to
+# connect to bus: Host is down." — proof a REAL systemctl binary exists
+# at that path in this image, silently shadowing our shim for every
+# caller that doesn't rely on $PATH. Overwriting it here, after every
+# apt-get RUN has already run, makes our shim authoritative regardless
+# of which package pulled in the real one or in what order.
+RUN ln -sf /usr/local/bin/systemctl /usr/bin/systemctl \
+    && ln -sf /usr/local/bin/systemctl /bin/systemctl
 
 ENTRYPOINT ["/init"]
