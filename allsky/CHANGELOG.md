@@ -53,6 +53,17 @@ empty lock file in `allsky-ha-watchdog.sh`'s own ~10s loop, alongside
 its other self-healing checks, so this now recovers automatically at
 runtime too, not just at boot.
 
+Codex review then caught a real race in that very fix: `one_instance()`
+opens the lock file with truncation, which can momentarily make a
+legitimate, in-progress capture's lock look like an empty/invalid one
+for an instant before the real PID is written. Deleting it in that
+exact window would be worse than the original bug - a second,
+concurrent capture could start right alongside the first, the very
+thing `one_instance()` exists to prevent. Fixed by only removing an
+empty lock once it has been seen empty on two consecutive ~10s checks,
+long enough to tell a genuinely stuck lock apart from this narrow
+write-in-progress window.
+
 **A second, unrelated regression found while testing the above: Module
 Manager's "import board" fix (0.5.32) only worked by accident.**
 
