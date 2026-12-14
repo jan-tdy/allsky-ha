@@ -269,8 +269,16 @@ do_start() {
     return 1
 }
 
+descendants() {
+    local c
+    for c in $(pgrep -P "$1" 2>/dev/null); do
+        echo "$c"
+        descendants "$c"
+    done
+}
+
 do_stop() {
-    local name pid unit_file exec_start
+    local name pid unit_file exec_start pids p alive
     name="$(normalize_name "$1")"
     pid="$(tracked_pid "$name")"
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
@@ -313,14 +321,25 @@ do_stop() {
         # job-control-group case this fix targets) — each is a no-op
         # if its target doesn't exist, so sending both is always safe
         # and covers either case.
-        kill -TERM "$pid" 2>/dev/null
+        #
+        # Also signal every descendant of the tracked pid, collected before
+        # anything is killed: the tracked pid can be just the `sh -c`
+        # wrapper, and php-fpm's master leaves its process group (setsid),
+        # so killing only the wrapper orphaned the master and the next
+        # start failed with "Another FPM instance seems to already listen".
+        pids="$pid $(descendants "$pid")"
+        # shellcheck disable=SC2086
+        kill -TERM $pids 2>/dev/null
         kill -TERM -- "-$pid" 2>/dev/null
         for _ in 1 2 3 4 5 6 7 8 9 10; do
-            kill -0 "$pid" 2>/dev/null || break
+            alive=""
+            for p in $pids; do kill -0 "$p" 2>/dev/null && alive="$alive $p"; done
+            [ -z "$alive" ] && break
             sleep 0.5
         done
-        if kill -0 "$pid" 2>/dev/null; then
-            kill -KILL "$pid" 2>/dev/null
+        if [ -n "$alive" ]; then
+            # shellcheck disable=SC2086
+            kill -KILL $alive 2>/dev/null
             kill -KILL -- "-$pid" 2>/dev/null
         fi
     fi

@@ -1,0 +1,52 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax-check shell scripts
+        run: |
+          for f in allsky/rootfs/usr/local/bin/* tests/*.sh; do
+            if head -n1 "$f" | grep -q 'bash'; then bash -n "$f" || exit 1; fi
+          done
+      - name: Unit tests
+        run: bash tests/apt-persist.test.sh
+
+  recreate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read Allsky version
+        id: meta
+        run: |
+          v="$(sed -n 's/^\s*ALLSKY_VERSION: *"\(.*\)"/\1/p' allsky/build.yaml | head -n1)"
+          echo "allsky_version=${v}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build amd64 image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./allsky
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: allsky-ha-test:ci
+          build-args: |
+            BUILD_FROM=debian:bookworm-slim
+            ALLSKY_VERSION=${{ steps.meta.outputs.allsky_version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Boot, recreate, boot again
+        run: IMAGE=allsky-ha-test:ci bash tests/recreate.test.sh

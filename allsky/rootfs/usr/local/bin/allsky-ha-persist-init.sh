@@ -110,3 +110,5 @@ else
     ln -s "$DATA_DIR" "$LIVE_DIR"
 fi
 chown -h allsky:allsky "$LIVE_DIR"
+
+timeout 420 /usr/local/bin/allsky-ha-apt-persist.sh restore || true
