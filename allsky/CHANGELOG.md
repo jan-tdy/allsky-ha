@@ -29,6 +29,20 @@ before the watchdog's first check, so it never deletes a real,
 currently-held lock) without tying the watchdog's own startup to
 `install.sh`'s success or failure.
 
+That split introduced a new, narrower race Codex also caught on review:
+`allsky-ha-watchdog` could now start `php8.2-fpm.service` from its
+persisted "enabled" marker *in parallel* with `allsky-ha-first-run.sh`,
+possibly before that script's own `clear_env = no` rewrite ran — and
+since the script only `systemctl start`ed (not restarted) php-fpm, an
+already-running php-fpm (started first by the watchdog) kept its stale
+`clear_env = yes` config, losing `BLINKA_FORCECHIP`/`BLINKA_FORCEBOARD`
+for every php-fpm WORKER (Module Manager "Test" calls these directly, no
+`sudo` involved) for that whole boot. Moved `php8.2-fpm.service` from the
+`start` line to the `restart` line in `allsky-ha-first-run.sh`'s "ensure
+core services" block — the same fix already used there for
+lighttpd/allsky/allskyperiodic/allskyserver since 0.5.20, for the same
+race.
+
 ## 0.5.34
 
 **Live View could get permanently stuck on a stale image, with no

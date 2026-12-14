@@ -357,9 +357,26 @@ echo "[allsky-ha] Ensuring core services (lighttpd, php-fpm, rsyslog, allsky, al
 sudo /usr/local/bin/systemctl enable php8.2-fpm.service rsyslog.service \
     lighttpd.service allsky.service allskyperiodic.service allskyserver.service \
     2>&1 | sed "s/^/[allsky-ha]   /"
+# 0.5.35: php8.2-fpm.service moved from `start` to this `restart` line
+# (same reasoning/fix as the 0.5.20 comment above, for the same race,
+# now against this script's own clear_env rewrite too — Codex review
+# finding on PR #31: splitting allsky-ha-watchdog's dependency down to
+# just allsky-ha-lock-cleanup, instead of the whole allsky-ha-first-run
+# script, means the watchdog can now start php8.2-fpm.service from its
+# persisted enabled marker in parallel with this script, i.e. possibly
+# BEFORE the clear_env rewrite above ever runs. `start` is then a no-op
+# against an already-running service, so the Module Manager's "Test"
+# feature — which runs via php-fpm WORKERS directly, no `sudo` involved
+# — would keep losing BLINKA_FORCECHIP/BLINKA_FORCEBOARD for that whole
+# boot. `restart` always stops-then-starts, same as it already does for
+# lighttpd/allsky/allskyperiodic/allskyserver, so the just-rewritten
+# clear_env=no config is what actually ends up running regardless of
+# which of the two services (this script vs. the watchdog) started
+# php-fpm first.
 sudo /usr/local/bin/systemctl restart lighttpd.service allsky.service allskyperiodic.service allskyserver.service \
+    php8.2-fpm.service \
     2>&1 | sed "s/^/[allsky-ha]   /"
-sudo /usr/local/bin/systemctl start php8.2-fpm.service rsyslog.service \
+sudo /usr/local/bin/systemctl start rsyslog.service \
     2>&1 | sed "s/^/[allsky-ha]   /"
 
 if [ -f "$MARKER" ]; then
