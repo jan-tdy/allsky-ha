@@ -69,6 +69,25 @@ this add-on's own regenerated sudoers file. A `Defaults` line applies
 regardless of which user or command invokes `sudo`, so this one line
 covers every call site at once.
 
+**A third regression in the same family: Module Manager's "Test"
+feature still failed with the identical "import board" error, even
+with the `env_keep` fix above already deployed.**
+
+Module Manager's "Test" runs a module directly via PHP
+(`html/includes/moduleinstallerutil.php`), as the `www-data` php-fpm
+worker, with no `sudo` in between at all - so the `env_keep` fix above
+(which only helps `sudo` call sites) never applied to this one.
+php-fpm's own default `clear_env = yes` strips almost every environment
+variable from its own worker processes before anything else runs - the
+same category of problem as `sudo`'s `env_reset`, just a different
+layer, with no `sudo` involved.
+
+Fix: set `clear_env = no` in every php-fpm pool config
+(`/etc/php/8.2/fpm/pool.d/*.conf`), letting ALL of php-fpm's own
+environment through to its workers (matching this image's own
+container-wide `ENV` automatically) instead of requiring every single
+variable to be named individually via `env[NAME] = value`.
+
 ## 0.5.33
 
 **`allsky_shared.py`'s `set_permissions()` spammed

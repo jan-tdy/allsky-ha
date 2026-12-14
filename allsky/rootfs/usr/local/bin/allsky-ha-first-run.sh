@@ -296,6 +296,34 @@ if [ -f "${REPO_LIGHTTPD_FILE}" ]; then
         [ -f "$f" ] || continue
         sudo sed -i 's#/run/php/php-fpm\.sock#/run/php/php8.2-fpm.sock#' "$f"
     done
+    # 0.5.35: php-fpm's own default `clear_env = yes` strips almost
+    # every environment variable from its own WORKER processes (this
+    # image's own ENV, BLINKA_FORCECHIP/BLINKA_FORCEBOARD included) -
+    # the exact same category of problem the 0.5.34 sudo `env_keep` fix
+    # addresses for `sudo systemctl ...` call sites, but this one is php-
+    # fpm's own default, with no sudo involved at all. Allsky's own
+    # Module Manager "Test" feature runs a module directly via PHP
+    # (html/includes/moduleinstallerutil.php), as the www-data php-fpm
+    # worker, with no sudo in between — confirmed on real hardware: even
+    # with 0.5.34's sudo env_keep fix already deployed (and working for
+    # the WebUI's own Start/Stop buttons and the normal capture/overlay
+    # pipeline, both of which DO go through sudo systemctl), a Module
+    # Manager "Test" still failed with the identical "import board"
+    # NotImplementedError. `clear_env = no` is the simplest fix: it lets
+    # ALL of php-fpm's own environment through to its workers (matching
+    # this image's own container-wide ENV automatically) instead of
+    # requiring every single variable to be named individually via
+    # `env[NAME] = value`. Idempotent (sed only inserts the line if it
+    # isn't already the uncommented, correct value); safe to run every
+    # boot, same as everything else here.
+    for f in /etc/php/8.2/fpm/pool.d/*.conf; do
+        [ -f "$f" ] || continue
+        if grep -q '^[[:space:]]*clear_env[[:space:]]*=' "$f"; then
+            sudo sed -i 's/^[[:space:]]*clear_env[[:space:]]*=.*/clear_env = no/' "$f"
+        else
+            echo "clear_env = no" | sudo tee -a "$f" >/dev/null
+        fi
+    done
 fi
 
 # 0.5.20: `enable --now` for everything EXCEPT the services whose
