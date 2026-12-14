@@ -44,6 +44,31 @@ that case either.
 If you're hitting this now on existing hardware, fix it immediately
 without waiting for the image rebuild: `rm -f /data/allsky/tmp/saveImage-pid.txt`.
 
+**A second, unrelated regression found while testing the above: Module
+Manager's "import board" fix (0.5.32) only worked by accident.**
+
+`sudo`'s own default `env_reset` behaviour strips almost every
+environment variable - `BLINKA_FORCECHIP`/`BLINKA_FORCEBOARD` (this
+image's own `ENV`) included - before running the target command as the
+new user. This is sudo's own well-documented default, nothing specific
+to this add-on's sudoers file. Every path that (re)starts
+`allsky.service` goes through a `sudo systemctl ...` call somewhere:
+Allsky's own WebUI (running as `www-data`), `allsky-ha-watchdog.sh`,
+and this add-on's own first-run script, all alike - so 0.5.32's fix
+only ever worked when a process happened to reach `python3` through a
+chain with no `sudo` boundary in it at all. Confirmed directly on real
+hardware: a live, currently-running `allsky.sh` (started via
+`sudo systemctl restart`) had NEITHER variable in its own
+`/proc/<pid>/environ`, reproducing the exact same "import board"
+`NotImplementedError` 0.5.32 had already (incompletely) fixed, and
+verified the mechanism itself in a sandbox: a test variable vanished
+across a plain `sudo`, and survived with an explicit `env_keep`.
+
+Fix: add `Defaults env_keep += "BLINKA_FORCECHIP BLINKA_FORCEBOARD"` to
+this add-on's own regenerated sudoers file. A `Defaults` line applies
+regardless of which user or command invokes `sudo`, so this one line
+covers every call site at once.
+
 ## 0.5.33
 
 **`allsky_shared.py`'s `set_permissions()` spammed

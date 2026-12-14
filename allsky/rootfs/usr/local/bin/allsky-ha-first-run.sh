@@ -149,6 +149,26 @@ if [ -f "${REPO_SUDOERS_FILE}" ]; then
         -e "s;XX_ALLSKY_SCRIPTS_XX;${ALLSKY_SCRIPTS};" \
         -e "s;XX_ALLSKY_UTILITIES_XX;${ALLSKY_UTILITIES};" \
         "${REPO_SUDOERS_FILE}" > "${TMP_SUDOERS}"
+    # 0.5.35: sudo's own default `env_reset` behaviour strips almost
+    # every environment variable (BLINKA_FORCECHIP/BLINKA_FORCEBOARD,
+    # see this image's own ENV, included) before running the target
+    # command as the new user — this is sudo's own well-documented
+    # default, nothing to do with this add-on's own sudoers.d file
+    # specifically. Every path that (re)starts allsky.service goes
+    # through a `sudo systemctl ...` call somewhere: Allsky's own WebUI
+    # (html/includes/allskySettings.php, running as www-data),
+    # allsky-ha-watchdog.sh, and this very script, all alike. Without an
+    # explicit `env_keep`, Module Manager's "import board" fix (0.5.32)
+    # only ever worked by accident, when a process happened to reach
+    # python3 through a chain with no sudo boundary in it at all.
+    # Confirmed on real hardware: a live, currently-running allsky.sh
+    # (started via `sudo systemctl restart`) had NEITHER variable in its
+    # own /proc/<pid>/environ, reproducing the exact same "import board"
+    # NotImplementedError this add-on had already fixed once. `env_keep`
+    # is a `Defaults` line, which applies regardless of which user or
+    # command invokes sudo — one line here covers every one of those
+    # call sites at once.
+    echo 'Defaults env_keep += "BLINKA_FORCECHIP BLINKA_FORCEBOARD"' >> "${TMP_SUDOERS}"
     if sudo visudo -cf "${TMP_SUDOERS}" >/dev/null 2>&1; then
         sudo install -m 0644 "${TMP_SUDOERS}" /etc/sudoers.d/allsky
     else
