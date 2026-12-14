@@ -5,6 +5,7 @@
 #             baseline to /data/allsky-ha-apt-extra.txt (union, never removes)
 #   restore - reinstall whatever on that list is missing from this container
 # Always exits 0: a failed restore must not block the add-on from booting.
+# Callers cap the total time of `restore` with timeout(1).
 set -u
 
 BASELINE="${ALLSKY_HA_APT_BASELINE:-/usr/share/allsky-ha/apt-baseline.txt}"
@@ -37,14 +38,14 @@ restore() {
     echo "[allsky-ha-apt] Reinstalling ${#missing[@]} package(s) lost to a container recreate: ${missing[*]}"
     local opts=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
     export DEBIAN_FRONTEND=noninteractive
-    if ! timeout 900 apt-get "${opts[@]}" update -qq; then
+    if ! timeout 120 apt-get "${opts[@]}" update -qq; then
         echo "[allsky-ha-apt] WARN: apt-get update failed (offline?); will retry on next start."
         return 0
     fi
-    if ! timeout 900 apt-get "${opts[@]}" install -y --no-install-recommends "${missing[@]}"; then
+    if ! timeout 240 apt-get "${opts[@]}" install -y --no-install-recommends "${missing[@]}"; then
         echo "[allsky-ha-apt] WARN: bulk install failed, retrying one by one."
         for pkg in "${missing[@]}"; do
-            timeout 600 apt-get "${opts[@]}" install -y --no-install-recommends "$pkg" \
+            timeout 60 apt-get "${opts[@]}" install -y --no-install-recommends "$pkg" \
                 || echo "[allsky-ha-apt] WARN: could not install ${pkg}."
         done
     fi

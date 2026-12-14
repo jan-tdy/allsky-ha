@@ -111,4 +111,4 @@ else
 fi
 chown -h allsky:allsky "$LIVE_DIR"
 
-/usr/local/bin/allsky-ha-apt-persist.sh restore
+timeout 420 /usr/local/bin/allsky-ha-apt-persist.sh restore || true

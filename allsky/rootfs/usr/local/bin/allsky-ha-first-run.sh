@@ -85,7 +85,8 @@ else
     sudo hostname "${ALLSKY_HA_HOSTNAME}" || true
 fi
 
-if ! locale -a 2>/dev/null | grep -qi "^$(echo "${ALLSKY_HA_LOCALE}" | tr -d '-' | sed 's/UTF8/UTF-8/')$"; then
+want_locale="$(echo "${ALLSKY_HA_LOCALE}" | tr -d '-' | tr '[:upper:]' '[:lower:]')"
+if ! locale -a 2>/dev/null | tr -d '-' | tr '[:upper:]' '[:lower:]' | grep -qx "${want_locale}"; then
     echo "[allsky-ha] Generating locale ${ALLSKY_HA_LOCALE}."
     echo "${ALLSKY_HA_LOCALE} UTF-8" | sudo tee -a /etc/locale.gen >/dev/null
     sudo locale-gen "${ALLSKY_HA_LOCALE}" || \
