@@ -406,6 +406,8 @@ sudo /usr/local/bin/systemctl restart lighttpd.service allsky.service allskyperi
 sudo /usr/local/bin/systemctl start rsyslog.service \
     2>&1 | sed "s/^/[allsky-ha]   /"
 
+sudo touch /run/allsky-ha-regen-done
+
 if [ -f "$MARKER" ]; then
     echo "[allsky-ha] Allsky already installed (marker ${MARKER} present); skipping first-run install."
     exit 0
