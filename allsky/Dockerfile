@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.5.34" \
+LABEL io.hass.version="0.5.35" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -366,6 +366,7 @@ RUN chmod +x /usr/local/bin/whiptail \
              /usr/local/bin/allsky-ha-persist-init.sh \
              /usr/local/bin/allsky-ha-first-run.sh \
              /usr/local/bin/allsky-ha-first-run-wrapper.sh \
+             /usr/local/bin/allsky-ha-lock-cleanup.sh \
              /usr/local/bin/allsky-ha-watchdog.sh \
              /etc/s6-overlay/s6-rc.d/allsky-ha-watchdog/run \
     && mkdir -p /run/allsky-ha-services \

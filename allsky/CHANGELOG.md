@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.5.35
+
+**Fixed a Codex review finding on the 0.5.34 fix: the new
+`allsky-ha-watchdog` → `allsky-ha-first-run` s6 dependency could leave
+already-running core services with no crash-recovery for an entire boot
+whenever `install.sh` failed (e.g. no camera attached yet on first
+run).**
+
+`allsky-ha-first-run.sh` enables and starts the core services
+(lighttpd, php-fpm, rsyslog, allsky, allskyperiodic, allskyserver)
+*before* it ever invokes the upstream `install.sh` — and `install.sh`
+genuinely exits non-zero whenever no camera is attached (expected on a
+fresh add-on install). Since 0.5.34 made `allsky-ha-watchdog` wait for
+the whole `allsky-ha-first-run` oneshot to *succeed* (to avoid a
+different race — see 0.5.34 below), a failed `install.sh` run meant the
+watchdog never started at all for that boot, leaving those
+already-enabled, already-running services with no restart-on-crash
+protection.
+
+Split the stale/empty `tmp/saveImage-pid.txt` lock cleanup out of
+`allsky-ha-first-run.sh` into its own new, always-succeeding s6 oneshot
+(`allsky-ha-lock-cleanup`). Both `allsky-ha-first-run` and
+`allsky-ha-watchdog` now depend on this new oneshot instead of
+`allsky-ha-watchdog` depending on the whole `allsky-ha-first-run`
+script — keeping the original ordering guarantee (the lock is cleaned up
+before the watchdog's first check, so it never deletes a real,
+currently-held lock) without tying the watchdog's own startup to
+`install.sh`'s success or failure.
+
 ## 0.5.34
 
 **Live View could get permanently stuck on a stale image, with no

@@ -75,33 +75,19 @@ export LANG="${ALLSKY_HA_LOCALE}"
 export BLINKA_FORCECHIP="BCM2712"
 export BLINKA_FORCEBOARD="RASPBERRY_PI_5"
 
-# 0.5.34: remove any stale PID-based lock files left in ${ALLSKY_HOME}/tmp
-# from a PREVIOUS container instance, before anything (capture, the
-# watchdog, a manual debugging session) can race against them. Allsky's
-# own saveImage.sh (scripts/functions.sh's one_instance()) uses
-# tmp/saveImage-pid.txt as a simple "only one save at a time" lock: it
-# writes its own PID there, and treats the lock as still held for as
-# long as `/proc/<that PID>` exists. A lock file surviving a container
-# recreate can NEVER be valid — no PID from a previous container
-# instance can possibly still be running in a fresh one — but
-# one_instance() has no way to know that, and real hardware testing
-# found a worse failure mode than a merely-stale PID: if that file ever
-# ends up EMPTY (confirmed reproducible by force-killing saveImage.sh,
-# e.g. via `pkill -9`, at the exact moment it's (re)writing this file,
-# which truncates it before the new PID is written), the lock is
-# treated as held FOREVER, not just stale: `[[ -d "/proc/" ]]` (an empty
-# PID appended to "/proc/" is just "/proc/", which obviously always
-# exists) is always true, so saveImage.sh aborts on literally every
-# single capture from then on with "Another saveImage is in progress"
-# — the WebUI's Live View then never updates again, with no errors
-# anywhere suggesting why. Confirmed directly: the exact "Process  still
-# has lock" message (two spaces — the holder PID was blank) and a
-# downstream `ps -fp ''` failure ("list of process IDs must follow -p")
-# in the log; deleting this one file immediately unblocked every future
-# capture. Removing it here, every boot, prevents an already-bad lock
-# file (empty or otherwise) from ever outliving the container that wrote
-# it.
-rm -f "${ALLSKY_HOME}/tmp/saveImage-pid.txt"
+# 0.5.35: the stale/empty tmp/saveImage-pid.txt lock cleanup that used to
+# run right here was moved out into its own always-succeeding s6 oneshot,
+# allsky-ha-lock-cleanup.sh (see that file for the full history/rationale
+# — one_instance()'s "Process  still has lock" forever-lock bug). It runs
+# before both this script and allsky-ha-watchdog, same ordering as
+# before, but no longer ties allsky-ha-watchdog's own startup to this
+# script's (i.e. install.sh's) success/failure (0.5.35 Codex review
+# finding on PR #31: install.sh legitimately exits non-zero when no
+# camera is attached yet, and the "ensure core services" block directly
+# below already starts lighttpd/php-fpm/rsyslog/allsky/etc. BEFORE
+# install.sh ever runs — those already-running services need the
+# watchdog's crash recovery regardless of whether install.sh itself goes
+# on to succeed).
 
 # 0.5.17: explicitly (re-)enable and start the core services on EVERY
 # boot, not just once. History: install.sh itself is the only thing
