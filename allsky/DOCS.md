@@ -379,7 +379,8 @@ repo with the dialog text — the shim can usually be taught about it.
    [AllskyTeam/allsky releases](https://github.com/AllskyTeam/allsky/releases).
 2. Bump this add-on's own `version` in `allsky/config.yaml`
    (independent of Allsky's version — this is the add-on wrapper's own
-   version number) and add a line to `CHANGELOG.md`.
+   version number). Release notes are drafted automatically from merged
+   PR titles by the Release Drafter workflow.
 3. Merge/push those changes to `main` (or run the workflow manually via
    "Run workflow" in the Actions tab) — `.github/workflows/build.yml`
    triggers on pushes to `main` under `allsky/**`, not on tags, and
