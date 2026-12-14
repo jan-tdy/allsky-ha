@@ -25,7 +25,21 @@ possibly still be running in a fresh one - but `one_instance()` has no
 way to know that.
 
 Fix: remove `tmp/saveImage-pid.txt` on every boot, before anything can
-race against it.
+race against it. Codex review caught a real ordering gap in this fix
+itself: `allsky-ha-watchdog` and `allsky-ha-first-run` (the s6 service
+that runs this cleanup) both depend only on `allsky-ha-init`, so on an
+already-installed container restart the watchdog can start
+`allsky.service` (and so capture) before first-run has run this
+cleanup — deleting a lock a real, currently-running `saveImage.sh`
+instance legitimately holds, letting a second one start concurrently
+and defeating `one_instance()` entirely. Fixed by adding
+`allsky-ha-first-run` (a oneshot) as an explicit s6 dependency of
+`allsky-ha-watchdog`, so s6 waits for the former to fully finish before
+the latter starts. Confirmed safe: `allsky-ha-first-run.sh` only exits
+non-zero before `install.sh` has ever completed once (e.g. no camera
+attached yet), a state with nothing "enabled" for the watchdog to
+manage anyway, so gating the watchdog on it this way costs nothing in
+that case either.
 
 If you're hitting this now on existing hardware, fix it immediately
 without waiting for the image rebuild: `rm -f /data/allsky/tmp/saveImage-pid.txt`.
