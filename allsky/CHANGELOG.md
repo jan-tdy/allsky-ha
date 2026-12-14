@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.5.34
+
+**Live View could get permanently stuck on a stale image, with no
+errors visible anywhere explaining why: `tmp/saveImage-pid.txt` (the
+simple "only one save at a time" PID lock `saveImage.sh` uses) could
+end up EMPTY, which `one_instance()` treats as held forever, not just
+stale.**
+
+Confirmed directly: an empty lock file makes `[[ -d "/proc/${CURRENT_PID}" ]]`
+evaluate `[[ -d "/proc/" ]]` (an empty PID appended to "/proc/" is just
+"/proc/", which always exists) - always true, so every future capture
+aborted with "Another saveImage is in progress", forever, with the exact
+symptom visible in the log: "Process  still has lock" (note the two
+spaces - the holder PID was blank) and a downstream `ps -fp ''` failure
+("list of process IDs must follow -p"). Reproduced the empty-file
+condition directly: force-killing `saveImage.sh` (e.g. `pkill -9`) at
+the exact moment it (re)writes this file truncates it before the new
+PID is written.
+
+A stale lock file surviving a container recreate can never be valid in
+the first place - no PID from a previous container instance can
+possibly still be running in a fresh one - but `one_instance()` has no
+way to know that.
+
+Fix: remove `tmp/saveImage-pid.txt` on every boot, before anything can
+race against it.
+
+If you're hitting this now on existing hardware, fix it immediately
+without waiting for the image rebuild: `rm -f /data/allsky/tmp/saveImage-pid.txt`.
+
 ## 0.5.33
 
 **`allsky_shared.py`'s `set_permissions()` spammed
