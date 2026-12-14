@@ -44,6 +44,15 @@ that case either.
 If you're hitting this now on existing hardware, fix it immediately
 without waiting for the image rebuild: `rm -f /data/allsky/tmp/saveImage-pid.txt`.
 
+Codex review caught a real gap in this fix: clearing the lock only at
+boot doesn't recover a container where it goes empty again LATER in
+the same boot (e.g. an OOM kill, or manual intervention, mid-write,
+after first-run has already run once) - the add-on would need a full
+restart to self-heal. Fixed by also checking for (and clearing) an
+empty lock file in `allsky-ha-watchdog.sh`'s own ~10s loop, alongside
+its other self-healing checks, so this now recovers automatically at
+runtime too, not just at boot.
+
 **A second, unrelated regression found while testing the above: Module
 Manager's "import board" fix (0.5.32) only worked by accident.**
 

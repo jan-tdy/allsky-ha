@@ -28,6 +28,10 @@ set -u
 ENABLED_DIR="/data/allsky-ha-enabled.d"
 CHECK_INTERVAL=10
 
+# Defensive default, same as allsky-ha-first-run.sh's own.
+ALLSKY_HOME="${ALLSKY_HOME:-/home/allsky/allsky}"
+SAVEIMAGE_LOCK="${ALLSKY_HOME}/tmp/saveImage-pid.txt"
+
 mkdir -p "$ENABLED_DIR"
 
 echo "[allsky-ha-watchdog] Starting; checking enabled services every ${CHECK_INTERVAL}s."
@@ -49,6 +53,24 @@ while :; do
     # anything either).
     # shellcheck disable=SC1091
     source /usr/local/bin/allsky-ha-options.sh 2>/dev/null
+
+    # 0.5.35: self-heal an invalid (empty) saveImage.sh lock at RUNTIME,
+    # not just at boot. Codex review caught a real gap in the 0.5.34
+    # first-run-only cleanup: if saveImage.sh is force-killed (e.g. by
+    # an OOM kill, or manual intervention) mid-write to this file AFTER
+    # first-run has already completed for this boot, the empty lock
+    # then survives and Allsky's own one_instance() (scripts/
+    # functions.sh) keeps rejecting every future capture until the
+    # add-on is fully restarted — exactly the stuck-Live-View symptom
+    # 0.5.34 fixed, just re-triggered later in the same boot. An EMPTY
+    # lock file can never be valid (one_instance() always writes a real
+    # PID into it), so clearing it here, every ~10s alongside this
+    # loop's other self-healing checks, recovers automatically without
+    # needing a restart.
+    if [ -f "$SAVEIMAGE_LOCK" ] && [ ! -s "$SAVEIMAGE_LOCK" ]; then
+        echo "[allsky-ha-watchdog] Removing empty/invalid saveImage.sh lock file."
+        rm -f "$SAVEIMAGE_LOCK"
+    fi
 
     if [ "${ALLSKY_HA_WATCHDOG:-true}" = "true" ] && [ -d "$ENABLED_DIR" ]; then
         for marker in "$ENABLED_DIR"/*; do
