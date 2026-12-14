@@ -527,7 +527,7 @@ install_rc="${PIPESTATUS[0]}"
 # leaves the CSI/libcamera stack in a worse state than a full container
 # restart does (fresh process tree, persist-init re-running, etc.), so
 # retrying here was actively harmful, not just unhelpful. Reverted to a
-# single attempt per container start; see CHANGELOG 0.5.11.
+# single attempt per container start (0.5.11).
 if [ "$install_rc" -eq 0 ] && grep -qiE \
         'elected not to reboot|none selected|must reboot|desired locale not found|the Pi needs a reboot' \
         "$RUN_LOG"; then

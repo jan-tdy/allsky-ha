@@ -266,7 +266,7 @@ RUN set -eux; \
 # one.
 #
 # Fix: `chmod u+s` (setuid root) on these same binaries, WITHOUT also
-# setcap'ing them (0.5.30, real hardware testing — see CHANGELOG.md).
+# setcap'ing them (0.5.30, real hardware testing).
 # This project's history (0.5.2 through 0.5.28) combined `setcap
 # cap_dac_read_search+ep` *and* `chmod u+s` on the same binary, believing
 # both together were strictly safer ("belt and suspenders") than either
