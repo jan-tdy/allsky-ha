@@ -88,6 +88,23 @@ environment through to its workers (matching this image's own
 container-wide `ENV` automatically) instead of requiring every single
 variable to be named individually via `env[NAME] = value`.
 
+**Codex review caught the real, one-hop-earlier gap in both fixes
+above: this add-on's own first-run script never had these variables to
+begin with.**
+
+`allsky-ha-first-run-wrapper.sh`'s own last line invokes
+`allsky-ha-first-run.sh` via `su -l allsky` - a LOGIN shell, which
+discards the calling process's environment (this image's own
+container-wide `ENV`, `BLINKA_FORCECHIP`/`BLINKA_FORCEBOARD` included)
+before the script's own code ever runs. By the time this script makes
+its own `sudo systemctl start/restart` calls for `allsky.service` and
+`php8.2-fpm.service`, there was nothing left for the sudoers
+`env_keep` fix to preserve.
+
+Fix: export both variables directly inside `allsky-ha-first-run.sh`
+itself, instead of relying on them surviving the `su -l` hop from this
+image's container-wide `ENV`.
+
 ## 0.5.33
 
 **`allsky_shared.py`'s `set_permissions()` spammed

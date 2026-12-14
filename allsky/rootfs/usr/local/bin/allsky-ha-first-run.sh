@@ -56,6 +56,25 @@ source /usr/local/bin/allsky-ha-options.sh
 # just the plain env var set to a non-empty value.
 export LANG="${ALLSKY_HA_LOCALE}"
 
+# 0.5.35: export these directly here too, not just as this image's
+# container-wide `ENV` (Dockerfile) — Codex review caught a real gap in
+# the 0.5.34/0.5.35 sudo `env_keep` / php-fpm `clear_env` fixes: this
+# very script is itself invoked via `su -l allsky` (a LOGIN shell,
+# allsky-ha-first-run-wrapper.sh's own last line), and `-l` discards the
+# calling process's environment (Docker's own container-wide `ENV`
+# included) before this script's own code ever runs — the same
+# category of "environment lost crossing a boundary" problem as the
+# sudo/php-fpm ones, just one hop earlier, and one our `env_keep` fix
+# can't reach: there's nothing left for `sudo` to preserve by the time
+# this script makes its own `sudo systemctl start/restart` calls for
+# allsky.service and php8.2-fpm.service. Exporting the known values
+# directly, right here, means every downstream `sudo` call this script
+# itself makes has them to carry through — and once php8.2-fpm's own
+# MASTER process has been started this way, `clear_env = no` (set
+# below) correctly passes them on to every php-fpm WORKER too.
+export BLINKA_FORCECHIP="BCM2712"
+export BLINKA_FORCEBOARD="RASPBERRY_PI_5"
+
 # 0.5.34: remove any stale PID-based lock files left in ${ALLSKY_HOME}/tmp
 # from a PREVIOUS container instance, before anything (capture, the
 # watchdog, a manual debugging session) can race against them. Allsky's
