@@ -56,6 +56,39 @@ source /usr/local/bin/allsky-ha-options.sh
 # just the plain env var set to a non-empty value.
 export LANG="${ALLSKY_HA_LOCALE}"
 
+# 0.5.35: export these directly here too, not just as this image's
+# container-wide `ENV` (Dockerfile) — Codex review caught a real gap in
+# the 0.5.34/0.5.35 sudo `env_keep` / php-fpm `clear_env` fixes: this
+# very script is itself invoked via `su -l allsky` (a LOGIN shell,
+# allsky-ha-first-run-wrapper.sh's own last line), and `-l` discards the
+# calling process's environment (Docker's own container-wide `ENV`
+# included) before this script's own code ever runs — the same
+# category of "environment lost crossing a boundary" problem as the
+# sudo/php-fpm ones, just one hop earlier, and one our `env_keep` fix
+# can't reach: there's nothing left for `sudo` to preserve by the time
+# this script makes its own `sudo systemctl start/restart` calls for
+# allsky.service and php8.2-fpm.service. Exporting the known values
+# directly, right here, means every downstream `sudo` call this script
+# itself makes has them to carry through — and once php8.2-fpm's own
+# MASTER process has been started this way, `clear_env = no` (set
+# below) correctly passes them on to every php-fpm WORKER too.
+export BLINKA_FORCECHIP="BCM2712"
+export BLINKA_FORCEBOARD="RASPBERRY_PI_5"
+
+# 0.5.35: the stale/empty tmp/saveImage-pid.txt lock cleanup that used to
+# run right here was moved out into its own always-succeeding s6 oneshot,
+# allsky-ha-lock-cleanup.sh (see that file for the full history/rationale
+# — one_instance()'s "Process  still has lock" forever-lock bug). It runs
+# before both this script and allsky-ha-watchdog, same ordering as
+# before, but no longer ties allsky-ha-watchdog's own startup to this
+# script's (i.e. install.sh's) success/failure (0.5.35 Codex review
+# finding on PR #31: install.sh legitimately exits non-zero when no
+# camera is attached yet, and the "ensure core services" block directly
+# below already starts lighttpd/php-fpm/rsyslog/allsky/etc. BEFORE
+# install.sh ever runs — those already-running services need the
+# watchdog's crash recovery regardless of whether install.sh itself goes
+# on to succeed).
+
 # 0.5.17: explicitly (re-)enable and start the core services on EVERY
 # boot, not just once. History: install.sh itself is the only thing
 # that ever calls `systemctl enable` on lighttpd/php-fpm/rsyslog/
@@ -121,6 +154,26 @@ if [ -f "${REPO_SUDOERS_FILE}" ]; then
         -e "s;XX_ALLSKY_SCRIPTS_XX;${ALLSKY_SCRIPTS};" \
         -e "s;XX_ALLSKY_UTILITIES_XX;${ALLSKY_UTILITIES};" \
         "${REPO_SUDOERS_FILE}" > "${TMP_SUDOERS}"
+    # 0.5.35: sudo's own default `env_reset` behaviour strips almost
+    # every environment variable (BLINKA_FORCECHIP/BLINKA_FORCEBOARD,
+    # see this image's own ENV, included) before running the target
+    # command as the new user — this is sudo's own well-documented
+    # default, nothing to do with this add-on's own sudoers.d file
+    # specifically. Every path that (re)starts allsky.service goes
+    # through a `sudo systemctl ...` call somewhere: Allsky's own WebUI
+    # (html/includes/allskySettings.php, running as www-data),
+    # allsky-ha-watchdog.sh, and this very script, all alike. Without an
+    # explicit `env_keep`, Module Manager's "import board" fix (0.5.32)
+    # only ever worked by accident, when a process happened to reach
+    # python3 through a chain with no sudo boundary in it at all.
+    # Confirmed on real hardware: a live, currently-running allsky.sh
+    # (started via `sudo systemctl restart`) had NEITHER variable in its
+    # own /proc/<pid>/environ, reproducing the exact same "import board"
+    # NotImplementedError this add-on had already fixed once. `env_keep`
+    # is a `Defaults` line, which applies regardless of which user or
+    # command invokes sudo — one line here covers every one of those
+    # call sites at once.
+    echo 'Defaults env_keep += "BLINKA_FORCECHIP BLINKA_FORCEBOARD"' >> "${TMP_SUDOERS}"
     if sudo visudo -cf "${TMP_SUDOERS}" >/dev/null 2>&1; then
         sudo install -m 0644 "${TMP_SUDOERS}" /etc/sudoers.d/allsky
     else
@@ -248,6 +301,34 @@ if [ -f "${REPO_LIGHTTPD_FILE}" ]; then
         [ -f "$f" ] || continue
         sudo sed -i 's#/run/php/php-fpm\.sock#/run/php/php8.2-fpm.sock#' "$f"
     done
+    # 0.5.35: php-fpm's own default `clear_env = yes` strips almost
+    # every environment variable from its own WORKER processes (this
+    # image's own ENV, BLINKA_FORCECHIP/BLINKA_FORCEBOARD included) -
+    # the exact same category of problem the 0.5.34 sudo `env_keep` fix
+    # addresses for `sudo systemctl ...` call sites, but this one is php-
+    # fpm's own default, with no sudo involved at all. Allsky's own
+    # Module Manager "Test" feature runs a module directly via PHP
+    # (html/includes/moduleinstallerutil.php), as the www-data php-fpm
+    # worker, with no sudo in between — confirmed on real hardware: even
+    # with 0.5.34's sudo env_keep fix already deployed (and working for
+    # the WebUI's own Start/Stop buttons and the normal capture/overlay
+    # pipeline, both of which DO go through sudo systemctl), a Module
+    # Manager "Test" still failed with the identical "import board"
+    # NotImplementedError. `clear_env = no` is the simplest fix: it lets
+    # ALL of php-fpm's own environment through to its workers (matching
+    # this image's own container-wide ENV automatically) instead of
+    # requiring every single variable to be named individually via
+    # `env[NAME] = value`. Idempotent (sed only inserts the line if it
+    # isn't already the uncommented, correct value); safe to run every
+    # boot, same as everything else here.
+    for f in /etc/php/8.2/fpm/pool.d/*.conf; do
+        [ -f "$f" ] || continue
+        if grep -q '^[[:space:]]*clear_env[[:space:]]*=' "$f"; then
+            sudo sed -i 's/^[[:space:]]*clear_env[[:space:]]*=.*/clear_env = no/' "$f"
+        else
+            echo "clear_env = no" | sudo tee -a "$f" >/dev/null
+        fi
+    done
 fi
 
 # 0.5.20: `enable --now` for everything EXCEPT the services whose
@@ -276,9 +357,26 @@ echo "[allsky-ha] Ensuring core services (lighttpd, php-fpm, rsyslog, allsky, al
 sudo /usr/local/bin/systemctl enable php8.2-fpm.service rsyslog.service \
     lighttpd.service allsky.service allskyperiodic.service allskyserver.service \
     2>&1 | sed "s/^/[allsky-ha]   /"
+# 0.5.35: php8.2-fpm.service moved from `start` to this `restart` line
+# (same reasoning/fix as the 0.5.20 comment above, for the same race,
+# now against this script's own clear_env rewrite too — Codex review
+# finding on PR #31: splitting allsky-ha-watchdog's dependency down to
+# just allsky-ha-lock-cleanup, instead of the whole allsky-ha-first-run
+# script, means the watchdog can now start php8.2-fpm.service from its
+# persisted enabled marker in parallel with this script, i.e. possibly
+# BEFORE the clear_env rewrite above ever runs. `start` is then a no-op
+# against an already-running service, so the Module Manager's "Test"
+# feature — which runs via php-fpm WORKERS directly, no `sudo` involved
+# — would keep losing BLINKA_FORCECHIP/BLINKA_FORCEBOARD for that whole
+# boot. `restart` always stops-then-starts, same as it already does for
+# lighttpd/allsky/allskyperiodic/allskyserver, so the just-rewritten
+# clear_env=no config is what actually ends up running regardless of
+# which of the two services (this script vs. the watchdog) started
+# php-fpm first.
 sudo /usr/local/bin/systemctl restart lighttpd.service allsky.service allskyperiodic.service allskyserver.service \
+    php8.2-fpm.service \
     2>&1 | sed "s/^/[allsky-ha]   /"
-sudo /usr/local/bin/systemctl start php8.2-fpm.service rsyslog.service \
+sudo /usr/local/bin/systemctl start rsyslog.service \
     2>&1 | sed "s/^/[allsky-ha]   /"
 
 if [ -f "$MARKER" ]; then

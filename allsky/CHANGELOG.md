@@ -1,5 +1,173 @@
 # Changelog
 
+## 0.5.35
+
+**Fixed a Codex review finding on the 0.5.34 fix: the new
+`allsky-ha-watchdog` → `allsky-ha-first-run` s6 dependency could leave
+already-running core services with no crash-recovery for an entire boot
+whenever `install.sh` failed (e.g. no camera attached yet on first
+run).**
+
+`allsky-ha-first-run.sh` enables and starts the core services
+(lighttpd, php-fpm, rsyslog, allsky, allskyperiodic, allskyserver)
+*before* it ever invokes the upstream `install.sh` — and `install.sh`
+genuinely exits non-zero whenever no camera is attached (expected on a
+fresh add-on install). Since 0.5.34 made `allsky-ha-watchdog` wait for
+the whole `allsky-ha-first-run` oneshot to *succeed* (to avoid a
+different race — see 0.5.34 below), a failed `install.sh` run meant the
+watchdog never started at all for that boot, leaving those
+already-enabled, already-running services with no restart-on-crash
+protection.
+
+Split the stale/empty `tmp/saveImage-pid.txt` lock cleanup out of
+`allsky-ha-first-run.sh` into its own new, always-succeeding s6 oneshot
+(`allsky-ha-lock-cleanup`). Both `allsky-ha-first-run` and
+`allsky-ha-watchdog` now depend on this new oneshot instead of
+`allsky-ha-watchdog` depending on the whole `allsky-ha-first-run`
+script — keeping the original ordering guarantee (the lock is cleaned up
+before the watchdog's first check, so it never deletes a real,
+currently-held lock) without tying the watchdog's own startup to
+`install.sh`'s success or failure.
+
+That split introduced a new, narrower race Codex also caught on review:
+`allsky-ha-watchdog` could now start `php8.2-fpm.service` from its
+persisted "enabled" marker *in parallel* with `allsky-ha-first-run.sh`,
+possibly before that script's own `clear_env = no` rewrite ran — and
+since the script only `systemctl start`ed (not restarted) php-fpm, an
+already-running php-fpm (started first by the watchdog) kept its stale
+`clear_env = yes` config, losing `BLINKA_FORCECHIP`/`BLINKA_FORCEBOARD`
+for every php-fpm WORKER (Module Manager "Test" calls these directly, no
+`sudo` involved) for that whole boot. Moved `php8.2-fpm.service` from the
+`start` line to the `restart` line in `allsky-ha-first-run.sh`'s "ensure
+core services" block — the same fix already used there for
+lighttpd/allsky/allskyperiodic/allskyserver since 0.5.20, for the same
+race.
+
+## 0.5.34
+
+**Live View could get permanently stuck on a stale image, with no
+errors visible anywhere explaining why: `tmp/saveImage-pid.txt` (the
+simple "only one save at a time" PID lock `saveImage.sh` uses) could
+end up EMPTY, which `one_instance()` treats as held forever, not just
+stale.**
+
+Confirmed directly: an empty lock file makes `[[ -d "/proc/${CURRENT_PID}" ]]`
+evaluate `[[ -d "/proc/" ]]` (an empty PID appended to "/proc/" is just
+"/proc/", which always exists) - always true, so every future capture
+aborted with "Another saveImage is in progress", forever, with the exact
+symptom visible in the log: "Process  still has lock" (note the two
+spaces - the holder PID was blank) and a downstream `ps -fp ''` failure
+("list of process IDs must follow -p"). Reproduced the empty-file
+condition directly: force-killing `saveImage.sh` (e.g. `pkill -9`) at
+the exact moment it (re)writes this file truncates it before the new
+PID is written.
+
+A stale lock file surviving a container recreate can never be valid in
+the first place - no PID from a previous container instance can
+possibly still be running in a fresh one - but `one_instance()` has no
+way to know that.
+
+Fix: remove `tmp/saveImage-pid.txt` on every boot, before anything can
+race against it. Codex review caught a real ordering gap in this fix
+itself: `allsky-ha-watchdog` and `allsky-ha-first-run` (the s6 service
+that runs this cleanup) both depend only on `allsky-ha-init`, so on an
+already-installed container restart the watchdog can start
+`allsky.service` (and so capture) before first-run has run this
+cleanup — deleting a lock a real, currently-running `saveImage.sh`
+instance legitimately holds, letting a second one start concurrently
+and defeating `one_instance()` entirely. Fixed by adding
+`allsky-ha-first-run` (a oneshot) as an explicit s6 dependency of
+`allsky-ha-watchdog`, so s6 waits for the former to fully finish before
+the latter starts. Confirmed safe: `allsky-ha-first-run.sh` only exits
+non-zero before `install.sh` has ever completed once (e.g. no camera
+attached yet), a state with nothing "enabled" for the watchdog to
+manage anyway, so gating the watchdog on it this way costs nothing in
+that case either.
+
+If you're hitting this now on existing hardware, fix it immediately
+without waiting for the image rebuild: `rm -f /data/allsky/tmp/saveImage-pid.txt`.
+
+Codex review caught a real gap in this fix: clearing the lock only at
+boot doesn't recover a container where it goes empty again LATER in
+the same boot (e.g. an OOM kill, or manual intervention, mid-write,
+after first-run has already run once) - the add-on would need a full
+restart to self-heal. Fixed by also checking for (and clearing) an
+empty lock file in `allsky-ha-watchdog.sh`'s own ~10s loop, alongside
+its other self-healing checks, so this now recovers automatically at
+runtime too, not just at boot.
+
+Codex review then caught a real race in that very fix: `one_instance()`
+opens the lock file with truncation, which can momentarily make a
+legitimate, in-progress capture's lock look like an empty/invalid one
+for an instant before the real PID is written. Deleting it in that
+exact window would be worse than the original bug - a second,
+concurrent capture could start right alongside the first, the very
+thing `one_instance()` exists to prevent. Fixed by only removing an
+empty lock once it has been seen empty on two consecutive ~10s checks,
+long enough to tell a genuinely stuck lock apart from this narrow
+write-in-progress window.
+
+**A second, unrelated regression found while testing the above: Module
+Manager's "import board" fix (0.5.32) only worked by accident.**
+
+`sudo`'s own default `env_reset` behaviour strips almost every
+environment variable - `BLINKA_FORCECHIP`/`BLINKA_FORCEBOARD` (this
+image's own `ENV`) included - before running the target command as the
+new user. This is sudo's own well-documented default, nothing specific
+to this add-on's sudoers file. Every path that (re)starts
+`allsky.service` goes through a `sudo systemctl ...` call somewhere:
+Allsky's own WebUI (running as `www-data`), `allsky-ha-watchdog.sh`,
+and this add-on's own first-run script, all alike - so 0.5.32's fix
+only ever worked when a process happened to reach `python3` through a
+chain with no `sudo` boundary in it at all. Confirmed directly on real
+hardware: a live, currently-running `allsky.sh` (started via
+`sudo systemctl restart`) had NEITHER variable in its own
+`/proc/<pid>/environ`, reproducing the exact same "import board"
+`NotImplementedError` 0.5.32 had already (incompletely) fixed, and
+verified the mechanism itself in a sandbox: a test variable vanished
+across a plain `sudo`, and survived with an explicit `env_keep`.
+
+Fix: add `Defaults env_keep += "BLINKA_FORCECHIP BLINKA_FORCEBOARD"` to
+this add-on's own regenerated sudoers file. A `Defaults` line applies
+regardless of which user or command invokes `sudo`, so this one line
+covers every call site at once.
+
+**A third regression in the same family: Module Manager's "Test"
+feature still failed with the identical "import board" error, even
+with the `env_keep` fix above already deployed.**
+
+Module Manager's "Test" runs a module directly via PHP
+(`html/includes/moduleinstallerutil.php`), as the `www-data` php-fpm
+worker, with no `sudo` in between at all - so the `env_keep` fix above
+(which only helps `sudo` call sites) never applied to this one.
+php-fpm's own default `clear_env = yes` strips almost every environment
+variable from its own worker processes before anything else runs - the
+same category of problem as `sudo`'s `env_reset`, just a different
+layer, with no `sudo` involved.
+
+Fix: set `clear_env = no` in every php-fpm pool config
+(`/etc/php/8.2/fpm/pool.d/*.conf`), letting ALL of php-fpm's own
+environment through to its workers (matching this image's own
+container-wide `ENV` automatically) instead of requiring every single
+variable to be named individually via `env[NAME] = value`.
+
+**Codex review caught the real, one-hop-earlier gap in both fixes
+above: this add-on's own first-run script never had these variables to
+begin with.**
+
+`allsky-ha-first-run-wrapper.sh`'s own last line invokes
+`allsky-ha-first-run.sh` via `su -l allsky` - a LOGIN shell, which
+discards the calling process's environment (this image's own
+container-wide `ENV`, `BLINKA_FORCECHIP`/`BLINKA_FORCEBOARD` included)
+before the script's own code ever runs. By the time this script makes
+its own `sudo systemctl start/restart` calls for `allsky.service` and
+`php8.2-fpm.service`, there was nothing left for the sudoers
+`env_keep` fix to preserve.
+
+Fix: export both variables directly inside `allsky-ha-first-run.sh`
+itself, instead of relying on them surviving the `su -l` hop from this
+image's container-wide `ENV`.
+
 ## 0.5.33
 
 **`allsky_shared.py`'s `set_permissions()` spammed
