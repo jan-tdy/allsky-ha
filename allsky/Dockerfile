@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.5.35" \
+LABEL io.hass.version="0.5.36" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -341,6 +341,9 @@ RUN useradd -m -s /bin/bash -G www-data allsky \
     && echo "allsky ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/allsky \
     && chmod 0440 /etc/sudoers.d/allsky
 
+RUN mkdir -p /usr/share/allsky-ha \
+    && apt-mark showmanual | sort > /usr/share/allsky-ha/apt-baseline.txt
+
 # --- clone the pinned, unmodified Allsky source -----------------------------
 # Cloned into a "seed" directory, not ALLSKY_HOME itself: the live
 # ALLSKY_HOME (/home/allsky/allsky) becomes a symlink into /data/allsky —
@@ -367,6 +370,7 @@ RUN chmod +x /usr/local/bin/whiptail \
              /usr/local/bin/allsky-ha-first-run.sh \
              /usr/local/bin/allsky-ha-first-run-wrapper.sh \
              /usr/local/bin/allsky-ha-lock-cleanup.sh \
+             /usr/local/bin/allsky-ha-apt-persist.sh \
              /usr/local/bin/allsky-ha-watchdog.sh \
              /etc/s6-overlay/s6-rc.d/allsky-ha-watchdog/run \
     && mkdir -p /run/allsky-ha-services \

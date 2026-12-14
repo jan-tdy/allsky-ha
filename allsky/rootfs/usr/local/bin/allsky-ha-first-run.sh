@@ -75,6 +75,33 @@ export LANG="${ALLSKY_HA_LOCALE}"
 export BLINKA_FORCECHIP="BCM2712"
 export BLINKA_FORCEBOARD="RASPBERRY_PI_5"
 
+# --- hostname / locale / timezone (every boot) --------------------------------
+# /etc/localtime, /etc/timezone, /etc/locale.gen and the hostname live in the
+# container's writable layer, so they have to be re-applied on every start.
+if command -v hostnamectl >/dev/null 2>&1; then
+    sudo hostnamectl set-hostname "${ALLSKY_HA_HOSTNAME}" || \
+        echo "[allsky-ha] WARN: hostnamectl failed, continuing with container's default hostname."
+else
+    sudo hostname "${ALLSKY_HA_HOSTNAME}" || true
+fi
+
+if ! locale -a 2>/dev/null | grep -qi "^$(echo "${ALLSKY_HA_LOCALE}" | tr -d '-' | sed 's/UTF8/UTF-8/')$"; then
+    echo "[allsky-ha] Generating locale ${ALLSKY_HA_LOCALE}."
+    echo "${ALLSKY_HA_LOCALE} UTF-8" | sudo tee -a /etc/locale.gen >/dev/null
+    sudo locale-gen "${ALLSKY_HA_LOCALE}" || \
+        echo "[allsky-ha] WARN: locale-gen failed for ${ALLSKY_HA_LOCALE}, continuing anyway."
+fi
+
+# No systemd/dbus in this container, so no timedatectl.
+if [ -n "${ALLSKY_HA_TIMEZONE}" ]; then
+    if [ -f "/usr/share/zoneinfo/${ALLSKY_HA_TIMEZONE}" ]; then
+        sudo ln -sf "/usr/share/zoneinfo/${ALLSKY_HA_TIMEZONE}" /etc/localtime
+        echo "${ALLSKY_HA_TIMEZONE}" | sudo tee /etc/timezone >/dev/null
+    else
+        echo "[allsky-ha] WARN: unknown timezone ${ALLSKY_HA_TIMEZONE} (no /usr/share/zoneinfo/${ALLSKY_HA_TIMEZONE}), leaving unset."
+    fi
+fi
+
 # 0.5.35: the stale/empty tmp/saveImage-pid.txt lock cleanup that used to
 # run right here was moved out into its own always-succeeding s6 oneshot,
 # allsky-ha-lock-cleanup.sh (see that file for the full history/rationale
@@ -387,36 +414,9 @@ fi
 echo "[allsky-ha] Starting unattended first-run install."
 echo "[allsky-ha] hostname=${ALLSKY_HA_HOSTNAME} locale=${ALLSKY_HA_LOCALE} camera_type=${ALLSKY_HA_CAMERA_TYPE} timezone=${ALLSKY_HA_TIMEZONE:-<unset>}"
 
-# --- hostname -------------------------------------------------------------
-if command -v hostnamectl >/dev/null 2>&1; then
-    sudo hostnamectl set-hostname "${ALLSKY_HA_HOSTNAME}" || \
-        echo "[allsky-ha] WARN: hostnamectl failed, continuing with container's default hostname."
-else
-    sudo hostname "${ALLSKY_HA_HOSTNAME}" || true
-fi
-
-# --- locale ----------------------------------------------------------------
-if ! locale -a 2>/dev/null | grep -qi "^$(echo "${ALLSKY_HA_LOCALE}" | tr -d '-' | sed 's/UTF8/UTF-8/')$"; then
-    echo "[allsky-ha] Generating locale ${ALLSKY_HA_LOCALE}."
-    echo "${ALLSKY_HA_LOCALE} UTF-8" | sudo tee -a /etc/locale.gen >/dev/null
-    sudo locale-gen "${ALLSKY_HA_LOCALE}" || \
-        echo "[allsky-ha] WARN: locale-gen failed for ${ALLSKY_HA_LOCALE}, continuing anyway."
-fi
 export LANG="${ALLSKY_HA_LOCALE}"
 export LANGUAGE="${ALLSKY_HA_LOCALE%%.*}:en"
 export LC_ALL="${ALLSKY_HA_LOCALE}"
-
-# --- timezone ----------------------------------------------------------------
-# No systemd/dbus in this container (see Dockerfile), so no timedatectl —
-# set it the plain Debian way instead.
-if [ -n "${ALLSKY_HA_TIMEZONE}" ]; then
-    if [ -f "/usr/share/zoneinfo/${ALLSKY_HA_TIMEZONE}" ]; then
-        sudo ln -sf "/usr/share/zoneinfo/${ALLSKY_HA_TIMEZONE}" /etc/localtime
-        echo "${ALLSKY_HA_TIMEZONE}" | sudo tee /etc/timezone >/dev/null
-    else
-        echo "[allsky-ha] WARN: unknown timezone ${ALLSKY_HA_TIMEZONE} (no /usr/share/zoneinfo/${ALLSKY_HA_TIMEZONE}), leaving unset."
-    fi
-fi
 
 # --- run the unmodified upstream installer, unattended ---------------------
 cd "${ALLSKY_HOME}" || { echo "[allsky-ha] ERROR: ${ALLSKY_HOME} not found."; exit 1; }
@@ -492,6 +492,7 @@ install_rc=0
 RUN_LOG="$(mktemp /tmp/allsky-ha-install-run.XXXXXX)"
 ./install.sh 2>&1 | tee -a "$RUN_LOG"
 install_rc="${PIPESTATUS[0]}"
+sudo /usr/local/bin/allsky-ha-apt-persist.sh save
 
 # install.sh can exit 0 ("success") while having actually stopped early —
 # e.g. STATUS_NO_REBOOT when it declines its own locale-change reboot

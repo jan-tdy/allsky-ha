@@ -1,0 +1,109 @@
+#!/bin/bash
+# Boots the add-on image against a persistent /data volume, destroys the
+# container, boots a new one on the same volume and checks that everything
+# still works. No camera is needed: the install-complete marker is pre-seeded.
+set -u
+IMAGE="${IMAGE:?set IMAGE to the built image}"
+PORT="${PORT:-8092}"
+vol="allsky-ha-test-$$"
+name="allsky-ha-test-$$"
+rc=0
+
+cleanup() {
+    docker rm -f "$name" >/dev/null 2>&1
+    docker volume rm "$vol" >/dev/null 2>&1
+}
+trap cleanup EXIT
+
+fail() { echo "FAIL: $*" >&2; rc=1; }
+
+dump_logs() {
+    echo "----- docker logs ($name) -----"
+    docker logs "$name" 2>&1 | tail -n 150
+    echo "----- service logs -----"
+    docker exec "$name" sh -c 'tail -n 30 /var/log/allsky-ha-services/*.log 2>/dev/null' 2>&1
+}
+
+wait_for_webui() {
+    local i code
+    for i in $(seq 1 90); do
+        code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PORT}/" || true)"
+        case "$code" in 200|301|302|303|307|308) echo "WebUI answered ${code} after ~$((i*2))s"; return 0 ;; esac
+        docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null | grep -q true || { echo "container exited"; return 1; }
+        sleep 2
+    done
+    echo "WebUI never answered (last code: ${code})"
+    return 1
+}
+
+boot() {
+    docker run -d --name "$name" -v "${vol}:/data" -p "${PORT}:80" "$IMAGE" >/dev/null
+    if ! wait_for_webui; then
+        fail "$1: WebUI not reachable"
+        dump_logs
+        return 1
+    fi
+    sleep 15
+}
+
+check_state() {
+    local phase="$1" out
+    out="$(docker exec "$name" readlink /home/allsky/allsky)"
+    [ "$out" = "/data/allsky" ] || fail "${phase}: /home/allsky/allsky -> '${out}', expected /data/allsky"
+
+    out="$(docker exec "$name" cat /etc/timezone 2>/dev/null)"
+    [ "$out" = "Europe/Madrid" ] || fail "${phase}: timezone is '${out}', expected Europe/Madrid"
+    out="$(docker exec "$name" date +%Z)"
+    case "$out" in CET|CEST) ;; *) fail "${phase}: date reports ${out}, expected CET/CEST" ;; esac
+
+    docker exec "$name" test -e /data/allsky-ha-enabled.d/lighttpd.service \
+        || fail "${phase}: lighttpd.service is not marked enabled"
+    docker exec "$name" /usr/local/bin/systemctl is-active lighttpd.service php8.2-fpm.service >/dev/null \
+        || fail "${phase}: lighttpd/php-fpm not active"
+    docker exec "$name" test -f /etc/sudoers.d/allsky || fail "${phase}: /etc/sudoers.d/allsky missing"
+    docker exec "$name" sh -c 'ls /etc/systemd/system/allsky*.service >/dev/null 2>&1' \
+        || fail "${phase}: Allsky systemd units were not regenerated"
+    docker exec "$name" test -f /home/allsky/allsky/.ha-install-complete \
+        || fail "${phase}: install-complete marker lost"
+    docker exec "$name" test ! -s /home/allsky/allsky/tmp/saveImage-pid.txt \
+        || docker exec "$name" test ! -e /home/allsky/allsky/tmp/saveImage-pid.txt \
+        || fail "${phase}: stale saveImage lock present"
+}
+
+docker volume create "$vol" >/dev/null
+
+# Seed /data the way a first boot would, then pretend install.sh already ran.
+docker run --rm -v "${vol}:/data" --entrypoint /bin/bash "$IMAGE" -c '
+    set -e
+    cat > /data/options.json <<JSON
+{"hostname":"allsky","locale":"en_US.UTF-8","timezone":"Europe/Madrid","camera_type":"RPi","log_level":"info","watchdog":true}
+JSON
+    /usr/local/bin/allsky-ha-persist-init.sh
+    touch /data/allsky/.ha-install-complete
+    chown allsky:allsky /data/allsky/.ha-install-complete
+'
+[ $? -eq 0 ] || { echo "FAIL: could not seed /data"; exit 1; }
+
+echo "=== boot 1 ==="
+boot "boot 1" && {
+    check_state "boot 1"
+    docker exec "$name" sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends figlet >/dev/null && /usr/local/bin/allsky-ha-apt-persist.sh save' \
+        || fail "boot 1: could not install test package"
+    docker exec "$name" grep -qx figlet /data/allsky-ha-apt-extra.txt \
+        || fail "boot 1: figlet was not recorded for persistence"
+}
+[ $rc -ne 0 ] && dump_logs
+
+echo "=== destroy container, keep /data ==="
+docker rm -f "$name" >/dev/null
+
+echo "=== boot 2 (recreated container) ==="
+boot "boot 2" && {
+    check_state "boot 2"
+    docker exec "$name" sh -c 'command -v figlet >/dev/null' \
+        || fail "boot 2: figlet was not reinstalled after recreate"
+}
+[ $rc -ne 0 ] && dump_logs
+
+[ $rc -eq 0 ] && echo "recreate test passed"
+exit $rc

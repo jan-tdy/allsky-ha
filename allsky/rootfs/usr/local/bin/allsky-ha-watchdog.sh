@@ -38,6 +38,8 @@ mkdir -p "$ENABLED_DIR"
 # previous loop iteration — see the empty-lock check below for why.
 saveimage_lock_was_empty="false"
 
+apt_save_tick=0
+
 echo "[allsky-ha-watchdog] Starting; checking enabled services every ${CHECK_INTERVAL}s."
 
 while :; do
@@ -97,6 +99,13 @@ while :; do
         fi
     else
         saveimage_lock_was_empty="false"
+    fi
+
+    # Record packages installed since the image was built (e.g. by Allsky's
+    # WebUI "Update") so they get reinstalled after a container recreate.
+    apt_save_tick=$(( (apt_save_tick + 1) % 6 ))
+    if [ "$apt_save_tick" -eq 0 ]; then
+        /usr/local/bin/allsky-ha-apt-persist.sh save >/dev/null 2>&1
     fi
 
     if [ "${ALLSKY_HA_WATCHDOG:-true}" = "true" ] && [ -d "$ENABLED_DIR" ]; then
