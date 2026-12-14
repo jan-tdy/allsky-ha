@@ -62,8 +62,10 @@ check_state() {
         || fail "${phase}: lighttpd.service is not marked enabled"
     docker exec "$name" /usr/local/bin/systemctl is-active lighttpd.service php8.2-fpm.service >/dev/null \
         || fail "${phase}: lighttpd/php-fpm not active"
-    docker exec "$name" /usr/local/bin/systemctl restart php8.2-fpm.service >/dev/null 2>&1 \
-        || fail "${phase}: 'systemctl restart php8.2-fpm' failed"
+    if ! docker exec "$name" /usr/local/bin/systemctl restart php8.2-fpm.service >/dev/null 2>&1; then
+        fail "${phase}: 'systemctl restart php8.2-fpm' failed"
+        docker exec "$name" sh -c 'echo "--- pidfiles"; cat /run/allsky-ha-services/php8.2-fpm.pid /run/php/php8.2-fpm.pid; ps -eo pid,ppid,pgid,sid,stat,args | grep -i fpm; echo "--- retry with trace"; bash -x /usr/local/bin/systemctl restart php8.2-fpm.service 2>&1 | tail -60' 2>&1 | cut -c1-220
+    fi
     docker exec "$name" test -f /etc/sudoers.d/allsky || fail "${phase}: /etc/sudoers.d/allsky missing"
     docker exec "$name" sh -c 'ls /etc/systemd/system/allsky*.service >/dev/null 2>&1' \
         || fail "${phase}: Allsky systemd units were not regenerated"
