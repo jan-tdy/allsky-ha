@@ -66,6 +66,12 @@ check_state() {
         fail "${phase}: 'systemctl restart php8.2-fpm' failed"
         docker exec "$name" sh -c 'echo "--- pidfiles"; cat /run/allsky-ha-services/php8.2-fpm.pid /run/php/php8.2-fpm.pid; ps -eo pid,ppid,pgid,sid,stat,args | grep -i fpm; echo "--- retry with trace"; bash -x /usr/local/bin/systemctl restart php8.2-fpm.service 2>&1 | tail -60' 2>&1 | cut -c1-220
     fi
+    for p in /usr/bin/systemctl /bin/systemctl /usr/local/bin/systemctl; do
+        out="$(docker exec "$name" readlink -f "$p")"
+        [ "$out" = "/usr/local/bin/systemctl" ] || fail "${phase}: ${p} resolves to '${out}', not the shim"
+    done
+    out="$(docker exec -u allsky "$name" sudo /bin/systemctl is-active lighttpd.service 2>&1)"
+    case "$out" in *"not been booted"*|*"Failed to connect"*) fail "${phase}: real systemctl reached: ${out}" ;; esac
     docker exec "$name" test -f /etc/sudoers.d/allsky || fail "${phase}: /etc/sudoers.d/allsky missing"
     docker exec "$name" sh -c 'ls /etc/systemd/system/allsky*.service >/dev/null 2>&1' \
         || fail "${phase}: Allsky systemd units were not regenerated"
@@ -97,6 +103,10 @@ boot "boot 1" && {
         || fail "boot 1: could not install test package"
     docker exec "$name" grep -qx figlet /data/allsky-ha-apt-extra.txt \
         || fail "boot 1: figlet was not recorded for persistence"
+    # The real systemd package ships /usr/bin/systemctl; it must not replace the shim.
+    docker exec "$name" sh -c 'apt-get install -y -qq --no-install-recommends systemd >/dev/null && /usr/local/bin/allsky-ha-apt-persist.sh save' \
+        || fail "boot 1: could not install systemd"
+    check_state "boot 1 (after installing systemd)"
 }
 [ $rc -ne 0 ] && dump_logs
 

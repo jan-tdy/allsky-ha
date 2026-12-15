@@ -112,3 +112,6 @@ fi
 chown -h allsky:allsky "$LIVE_DIR"
 
 timeout 420 /usr/local/bin/allsky-ha-apt-persist.sh restore || true
+
+# Reinstalled packages (e.g. systemd) must never replace the systemctl shim.
+ln -sf /usr/local/bin/systemctl /usr/bin/systemctl
