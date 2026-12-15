@@ -115,6 +115,10 @@ while :; do
         /usr/local/bin/allsky-ha-apt-persist.sh save >/dev/null 2>&1
     fi
 
+    if [ "$apt_save_tick" -eq 3 ]; then
+        /usr/local/bin/allsky-ha-fix-perms.sh >/dev/null 2>&1
+    fi
+
     if [ ! -e "$REGEN_DONE_FLAG" ] && [ "$regen_waited" -lt "$REGEN_WAIT_MAX" ]; then
         regen_waited=$(( regen_waited + CHECK_INTERVAL ))
         sleep "$CHECK_INTERVAL"

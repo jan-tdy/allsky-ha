@@ -72,6 +72,12 @@ check_state() {
     done
     out="$(docker exec -u allsky "$name" sudo /bin/systemctl is-active lighttpd.service 2>&1)"
     case "$out" in *"not been booted"*|*"Failed to connect"*) fail "${phase}: real systemctl reached: ${out}" ;; esac
+    db=/home/allsky/allsky/config/myFiles/allsky.db
+    docker exec -u allsky "$name" sqlite3 "$db" "insert into t values(1);" \
+        || fail "${phase}: allsky.db not writable by allsky after boot"
+    docker exec "$name" sh -c "chown www-data:www-data $db; chmod 644 $db; /usr/local/bin/allsky-ha-fix-perms.sh"
+    docker exec -u allsky "$name" sqlite3 "$db" "insert into t values(2);" \
+        || fail "${phase}: allsky-ha-fix-perms.sh did not make allsky.db writable"
     docker exec "$name" test -f /etc/sudoers.d/allsky || fail "${phase}: /etc/sudoers.d/allsky missing"
     docker exec "$name" sh -c 'ls /etc/systemd/system/allsky*.service >/dev/null 2>&1' \
         || fail "${phase}: Allsky systemd units were not regenerated"
@@ -92,6 +98,11 @@ docker run --rm -v "${vol}:/data" --entrypoint /bin/bash "$IMAGE" -c '
 JSON
     /usr/local/bin/allsky-ha-persist-init.sh
     touch /data/allsky/.ha-install-complete
+    mkdir -p /data/allsky/config/myFiles
+    sqlite3 /data/allsky/config/myFiles/allsky.db "create table t(x);"
+    chown allsky:www-data /data/allsky/config/myFiles
+    chown www-data:www-data /data/allsky/config/myFiles/allsky.db
+    chmod 644 /data/allsky/config/myFiles/allsky.db
     chown allsky:allsky /data/allsky/.ha-install-complete
 '
 [ $? -eq 0 ] || { echo "FAIL: could not seed /data"; exit 1; }

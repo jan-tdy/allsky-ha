@@ -222,6 +222,8 @@ fi
 # its own default (more restrictive) permissions — touch+chmod+chgrp
 # them here too, every boot, so www-data can always read them
 # regardless of whether rsyslog has written to them yet this boot.
+sudo /usr/local/bin/allsky-ha-fix-perms.sh
+
 echo "[allsky-ha] Fixing /var/log/allsky*.log permissions so the WebUI (www-data) can read them (idempotent)."
 sudo touch /var/log/allsky.log /var/log/allskyperiodic.log
 sudo chmod 664 /var/log/allsky.log /var/log/allskyperiodic.log
