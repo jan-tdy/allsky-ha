@@ -79,7 +79,10 @@ export BLINKA_FORCEBOARD="RASPBERRY_PI_5"
 # /etc/localtime, /etc/timezone, /etc/locale.gen and the hostname live in the
 # container's writable layer, so they have to be re-applied on every start.
 # No systemd here, so hostnamectl only prints "System has not been booted".
-sudo hostname "${ALLSKY_HA_HOSTNAME}" 2>/dev/null || true
+if sudo hostname "${ALLSKY_HA_HOSTNAME}" 2>/dev/null; then
+    grep -q "[[:space:]]${ALLSKY_HA_HOSTNAME}$" /etc/hosts \
+        || echo "127.0.1.1	${ALLSKY_HA_HOSTNAME}" | sudo tee -a /etc/hosts >/dev/null
+fi
 
 want_locale="$(echo "${ALLSKY_HA_LOCALE}" | tr -d '-' | tr '[:upper:]' '[:lower:]')"
 if ! locale -a 2>/dev/null | tr -d '-' | tr '[:upper:]' '[:lower:]' | grep -qx "${want_locale}"; then
