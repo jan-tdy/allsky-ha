@@ -243,6 +243,7 @@ do_start() {
     # backgrounded before this line, and produces no extra output in a
     # non-interactive script (verified directly in this sandbox).
     set -m
+    umask 002
     ( run_as "$user" "$workdir" -- sh -c "$exec_start" ) >>"$(log_path "$name")" 2>&1 &
     pid=$!
     disown "$pid" 2>/dev/null
