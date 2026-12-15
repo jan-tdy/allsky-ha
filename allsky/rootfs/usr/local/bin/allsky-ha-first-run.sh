@@ -78,11 +78,10 @@ export BLINKA_FORCEBOARD="RASPBERRY_PI_5"
 # --- hostname / locale / timezone (every boot) --------------------------------
 # /etc/localtime, /etc/timezone, /etc/locale.gen and the hostname live in the
 # container's writable layer, so they have to be re-applied on every start.
-if command -v hostnamectl >/dev/null 2>&1; then
-    sudo hostnamectl set-hostname "${ALLSKY_HA_HOSTNAME}" || \
-        echo "[allsky-ha] WARN: hostnamectl failed, continuing with container's default hostname."
-else
-    sudo hostname "${ALLSKY_HA_HOSTNAME}" || true
+# No systemd here, so hostnamectl only prints "System has not been booted".
+if sudo hostname "${ALLSKY_HA_HOSTNAME}" 2>/dev/null; then
+    grep -q "[[:space:]]${ALLSKY_HA_HOSTNAME}$" /etc/hosts \
+        || echo "127.0.1.1	${ALLSKY_HA_HOSTNAME}" | sudo tee -a /etc/hosts >/dev/null
 fi
 
 want_locale="$(echo "${ALLSKY_HA_LOCALE}" | tr -d '-' | tr '[:upper:]' '[:lower:]')"
