@@ -6,7 +6,7 @@ FROM ${BUILD_FROM}
 # Allsky release. See https://github.com/AllskyTeam/allsky/releases.
 ARG ALLSKY_VERSION=v2026.10.01_01
 
-LABEL io.hass.version="0.7.0" \
+LABEL io.hass.version="0.7.1" \
       io.hass.type="addon" \
       io.hass.arch="armhf|aarch64|amd64"
 
@@ -395,7 +395,16 @@ RUN chmod +x /usr/local/bin/whiptail \
 # caller that doesn't rely on $PATH. Overwriting it here, after every
 # apt-get RUN has already run, makes our shim authoritative regardless
 # of which package pulled in the real one or in what order.
-RUN ln -sf /usr/local/bin/systemctl /usr/bin/systemctl \
-    && ln -sf /usr/local/bin/systemctl /bin/systemctl
+#
+# A later `apt-get install` (WebUI module installs, apt-persist restore on
+# every boot) can pull in the real `systemd` package, whose file list
+# includes /usr/bin/systemctl and would overwrite the symlink. The dpkg
+# diversion sends the package's copy to systemctl.distrib instead, and the
+# apt hook re-asserts the symlink after every dpkg run.
+RUN dpkg-divert --local --rename --divert /usr/bin/systemctl.distrib --add /usr/bin/systemctl \
+    && ln -sf /usr/local/bin/systemctl /usr/bin/systemctl \
+    && ln -sf /usr/local/bin/systemctl /bin/systemctl \
+    && printf 'DPkg::Post-Invoke { "ln -sf /usr/local/bin/systemctl /usr/bin/systemctl"; };\n' \
+        > /etc/apt/apt.conf.d/99allsky-ha-systemctl
 
 ENTRYPOINT ["/init"]
