@@ -110,6 +110,21 @@ simply fail the same way it would on a bare Pi with no camera attached
   `80`, in case Ingress doesn't get along with some part of Allsky's
   WebUI (e.g. features that assume they're served from `/`).
 
+## Home Assistant integration
+
+The add-on runs a small authenticated API (container port `8099`, internal
+network only) and announces itself to Home Assistant through Supervisor
+discovery. Install the
+[allsky-ha-integration](https://github.com/jan-tdy/allsky-ha-integration)
+custom integration (HACS) and Home Assistant offers the add-on under
+**Settings → Devices & services**; no host or token needs to be typed in.
+It exposes the camera image, keogram and startrails, every Allsky variable
+(including module data) as sensors, and start/stop/restart of capture. The
+API token is generated on first start and kept in `/data`.
+
+Stopping capture from Home Assistant keeps it stopped (the watchdog skips
+`allsky.service`) until you start it again or restart the add-on.
+
 ## Persistence
 
 The upstream installer writes everything (its own code, your settings,

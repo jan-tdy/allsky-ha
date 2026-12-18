@@ -28,6 +28,9 @@ set -u
 ENABLED_DIR="/data/allsky-ha-enabled.d"
 CHECK_INTERVAL=10
 
+# Set by allsky-ha-api.py when capture was stopped from Home Assistant.
+PAUSE_FLAG="/run/allsky-ha-api/paused"
+
 # Defensive default, same as allsky-ha-first-run.sh's own.
 ALLSKY_HOME="${ALLSKY_HOME:-/home/allsky/allsky}"
 SAVEIMAGE_LOCK="${ALLSKY_HOME}/tmp/saveImage-pid.txt"
@@ -129,6 +132,9 @@ while :; do
         for marker in "$ENABLED_DIR"/*; do
             [ -e "$marker" ] || continue
             name="$(basename "$marker")"
+            if [ "$name" = "allsky.service" ] && [ -e "$PAUSE_FLAG" ]; then
+                continue
+            fi
             if ! /usr/local/bin/systemctl is-active "$name" >/dev/null 2>&1; then
                 echo "[allsky-ha-watchdog] ${name} is enabled but not running; starting it."
                 /usr/local/bin/systemctl start "$name"

@@ -48,6 +48,22 @@ boot() {
     sleep 15
 }
 
+check_api() {
+    local phase="$1" tok code state svc
+    tok="$(docker exec "$name" cat /data/allsky-ha-api-token 2>/dev/null)"
+    [ -n "$tok" ] || { fail "${phase}: API token missing"; return; }
+    if [ -z "${API_TOKEN:-}" ]; then API_TOKEN="$tok"; fi
+    [ "$tok" = "$API_TOKEN" ] || fail "${phase}: API token changed across recreate"
+    code="$(docker exec "$name" curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8099/api/v1/state)"
+    [ "$code" = "401" ] || fail "${phase}: API answered ${code} without token, expected 401"
+    state="$(docker exec "$name" curl -s -H "Authorization: Bearer ${tok}" http://127.0.0.1:8099/api/v1/state)"
+    echo "$state" | jq -e '.api_version == 1 and (.variables | type == "object")' >/dev/null \
+        || fail "${phase}: API state invalid: ${state:0:300}"
+    svc="$(echo "$state" | jq -r '.allsky.service')"
+    case "$svc" in active|inactive|failed) ;; *) fail "${phase}: API cannot query the allsky service (got '${svc}')" ;; esac
+    docker exec "$name" pgrep -u allsky -f allsky-ha-api.py >/dev/null || fail "${phase}: API is not running as allsky"
+}
+
 check_state() {
     local phase="$1" out
     out="$(docker exec "$name" readlink /home/allsky/allsky)"
@@ -83,6 +99,7 @@ check_state() {
         || fail "${phase}: Allsky systemd units were not regenerated"
     docker exec "$name" test -f /home/allsky/allsky/.ha-install-complete \
         || fail "${phase}: install-complete marker lost"
+    check_api "$phase"
     docker exec "$name" test ! -s /home/allsky/allsky/tmp/saveImage-pid.txt \
         || docker exec "$name" test ! -e /home/allsky/allsky/tmp/saveImage-pid.txt \
         || fail "${phase}: stale saveImage lock present"
