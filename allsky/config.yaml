@@ -1,6 +1,6 @@
 ---
 name: "Allsky (unofficial)"
-version: "0.7.3"
+version: "0.8.0"
 slug: "allsky"
 description: >-
   Unofficial Home Assistant add-on wrapping the upstream AllskyTeam/allsky
@@ -23,6 +23,9 @@ privileged:
   - SYS_TIME
   - DAC_READ_SEARCH
 apparmor: false
+hassio_api: true
+discovery:
+  - allsky
 host_network: false
 ingress: true
 ingress_port: 80

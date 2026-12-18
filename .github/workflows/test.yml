@@ -22,7 +22,9 @@ jobs:
             if head -n1 "$f" | grep -q 'bash'; then bash -n "$f" || exit 1; fi
           done
       - name: Unit tests
-        run: bash tests/apt-persist.test.sh
+        run: |
+          bash tests/apt-persist.test.sh
+          python3 tests/api.test.py
 
   recreate:
     runs-on: ubuntu-latest

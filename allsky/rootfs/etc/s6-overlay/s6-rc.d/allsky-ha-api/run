@@ -1,0 +1,12 @@
+#!/command/with-contenv bash
+# Serves the state/control API used by the Allsky Home Assistant integration.
+exec 2>&1
+TOKEN_FILE=/data/allsky-ha-api-token
+if [ ! -s "$TOKEN_FILE" ]; then
+    (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "${TOKEN_FILE}.tmp" && mv "${TOKEN_FILE}.tmp" "$TOKEN_FILE")
+fi
+chown root:allsky "$TOKEN_FILE"
+chmod 640 "$TOKEN_FILE"
+mkdir -p /run/allsky-ha-api
+chown allsky:allsky /run/allsky-ha-api
+exec s6-setuidgid allsky python3 -u /usr/local/bin/allsky-ha-api.py
