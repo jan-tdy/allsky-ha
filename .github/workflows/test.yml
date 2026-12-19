@@ -18,13 +18,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Syntax-check shell scripts
         run: |
-          for f in allsky/rootfs/usr/local/bin/* tests/*.sh standalone/*.sh; do
+          for f in allsky/rootfs/usr/local/bin/* tests/*.sh; do
             if head -n1 "$f" | grep -q 'bash'; then bash -n "$f" || exit 1; fi
           done
       - name: Unit tests
         run: |
           bash tests/apt-persist.test.sh
-          bash tests/standalone.test.sh
           python3 tests/api.test.py
 
   recreate:

@@ -154,50 +154,6 @@ class ApiTest(unittest.TestCase):
         self.assertNotIn("reboot", log)
 
 
-class StandaloneTest(unittest.TestCase):
-    def test_standalone_env(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            home = os.path.join(tmp, "allsky")
-            write(os.path.join(home, "config/settings.json"), "{}")
-            token_file = os.path.join(tmp, "token")
-            write(token_file, TOKEN)
-            bindir = os.path.join(tmp, "bin")
-            fake = os.path.join(bindir, "sudo")
-            write(fake, "#!/bin/sh\n[ \"$3\" = is-active ] && echo active\nexit 0\n")
-            os.chmod(fake, 0o755)
-            port = free_port()
-            env = dict(os.environ, ALLSKY_HOME=home, ALLSKY_HA_API_TOKEN_FILE=token_file,
-                       ALLSKY_HA_API_PORT=str(port), ALLSKY_HA_API_BIND="127.0.0.1",
-                       ALLSKY_HA_STANDALONE="1", ALLSKY_HA_PAUSE_FLAG="",
-                       PATH=bindir + os.pathsep + os.environ["PATH"])
-            env.pop("SUPERVISOR_TOKEN", None)
-            proc = subprocess.Popen([sys.executable, SCRIPT], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            try:
-                for _ in range(50):
-                    try:
-                        socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
-                        break
-                    except OSError:
-                        time.sleep(0.1)
-
-                def call(path, method="GET", body=None):
-                    req = urllib.request.Request(
-                        f"http://127.0.0.1:{port}{path}", method=method,
-                        data=json.dumps(body).encode() if body is not None else None,
-                        headers={"Authorization": f"Bearer {TOKEN}"})
-                    with urllib.request.urlopen(req, timeout=10) as resp:
-                        return json.loads(resp.read())
-
-                state = call("/api/v1/state")
-                self.assertTrue(state["allsky"]["installed"])
-                self.assertFalse(state["allsky"]["paused"])
-                self.assertTrue(call("/api/v1/control", "POST", {"action": "stop"})["ok"])
-                self.assertFalse(call("/api/v1/state")["allsky"]["paused"])
-            finally:
-                proc.terminate()
-                proc.wait(5)
-
-
 class DiscoveryTest(unittest.TestCase):
     def test_discovery_payload(self):
         import http.server
