@@ -21,6 +21,12 @@ separately MIT-licensed — see [`LICENSE`](LICENSE) and
 4. Open it from the HA sidebar (Ingress) — or `http://<ha-host>:8092/` as a
    fallback.
 
+## Allsky on a Raspberry Pi instead of an add-on
+
+Already running Allsky on Raspberry Pi OS and Home Assistant on another
+machine? The API and Home Assistant integration work without the add-on, see
+[`standalone/`](standalone/README.md).
+
 Full details, options, device-passthrough rationale, and **known
 limitations of the unattended first-run install** (please read these
 before filing an issue) are in [`allsky/DOCS.md`](allsky/DOCS.md).
