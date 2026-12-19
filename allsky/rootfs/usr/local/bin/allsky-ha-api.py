@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Read-only state API and small control endpoint for the Allsky HA integration.
 
-Reads Allsky's own files under ALLSKY_HOME and serves them over HTTP on the
-add-on's internal network. Everything it needs to remember lives under /data.
+Reads Allsky's own files under ALLSKY_HOME and serves them over HTTP. Runs as
+an s6 service in the add-on, or as a systemd service next to a stock Allsky
+install (see standalone/ in the repository).
 """
 import glob
 import hmac
@@ -20,6 +21,8 @@ API_VERSION = 1
 ALLSKY_HOME = os.environ.get("ALLSKY_HOME", "/home/allsky/allsky")
 TOKEN_FILE = os.environ.get("ALLSKY_HA_API_TOKEN_FILE", "/data/allsky-ha-api-token")
 PAUSE_FLAG = os.environ.get("ALLSKY_HA_PAUSE_FLAG", "/run/allsky-ha-api/paused")
+BIND = os.environ.get("ALLSKY_HA_API_BIND", "0.0.0.0")
+STANDALONE = os.environ.get("ALLSKY_HA_STANDALONE") == "1"
 PORT = int(os.environ.get("ALLSKY_HA_API_PORT", "8099"))
 SUPERVISOR = os.environ.get("ALLSKY_HA_SUPERVISOR_URL", "http://supervisor")
 DISCOVERY_SERVICE = "allsky"
@@ -235,8 +238,8 @@ def build_state():
             "status": status.get("status") or "Unknown",
             "status_timestamp": status.get("timestamp"),
             "service": active,
-            "paused": os.path.exists(PAUSE_FLAG),
-            "installed": os.path.exists(_path(".ha-install-complete")),
+            "paused": bool(PAUSE_FLAG) and os.path.exists(PAUSE_FLAG),
+            "installed": STANDALONE or os.path.exists(_path(".ha-install-complete")),
         },
         "camera": {
             "type": settings.get("cameratype") or "",
@@ -259,14 +262,15 @@ def build_state():
 def control(action):
     if action not in ("start", "stop", "restart"):
         return False, "Invalid action."
-    os.makedirs(os.path.dirname(PAUSE_FLAG), exist_ok=True)
-    if action == "stop":
-        open(PAUSE_FLAG, "a").close()
-    else:
-        try:
-            os.remove(PAUSE_FLAG)
-        except OSError:
-            pass
+    if PAUSE_FLAG:
+        os.makedirs(os.path.dirname(PAUSE_FLAG), exist_ok=True)
+        if action == "stop":
+            open(PAUSE_FLAG, "a").close()
+        else:
+            try:
+                os.remove(PAUSE_FLAG)
+            except OSError:
+                pass
     try:
         out = subprocess.run(
             ["sudo", "-n", "systemctl", action, "allsky"],
@@ -427,10 +431,10 @@ def register_discovery(token):
 
 def main():
     token = load_token()
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    server = ThreadingHTTPServer((BIND, PORT), Handler)
     server.token = token
     threading.Thread(target=register_discovery, args=(token,), daemon=True).start()
-    print(f"[allsky-ha-api] listening on :{PORT}", flush=True)
+    print(f"[allsky-ha-api] listening on {BIND}:{PORT}", flush=True)
     server.serve_forever()
 
 
