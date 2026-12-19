@@ -30,3 +30,6 @@ machine? The API and Home Assistant integration work without the add-on, see
 Full details, options, device-passthrough rationale, and **known
 limitations of the unattended first-run install** (please read these
 before filing an issue) are in [`allsky/DOCS.md`](allsky/DOCS.md).
+
+## FAQ / troubleshooting
+My RPi Camera is not found: follow [Host camera prerequisite](allsky/DOCS.md#host-camera-prerequisite-not-something-this-add-on-can-do-for-you) - it's needed probably for older RPis.
