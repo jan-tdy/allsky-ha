@@ -259,27 +259,41 @@ def build_state():
     }
 
 
+def _set_pause(paused):
+    if not PAUSE_FLAG:
+        return
+    if paused:
+        os.makedirs(os.path.dirname(PAUSE_FLAG), exist_ok=True)
+        open(PAUSE_FLAG, "a").close()
+    elif os.path.exists(PAUSE_FLAG):
+        os.remove(PAUSE_FLAG)
+
+
 def control(action):
     if action not in ("start", "stop", "restart"):
         return False, "Invalid action."
-    if PAUSE_FLAG:
-        os.makedirs(os.path.dirname(PAUSE_FLAG), exist_ok=True)
-        if action == "stop":
-            open(PAUSE_FLAG, "a").close()
-        else:
-            try:
-                os.remove(PAUSE_FLAG)
-            except OSError:
-                pass
+    was_paused = bool(PAUSE_FLAG) and os.path.exists(PAUSE_FLAG)
+    # The flag must be in place before systemctl runs, otherwise the watchdog
+    # can restart the service in between; it is rolled back if systemctl fails.
+    try:
+        _set_pause(action == "stop")
+    except OSError as exc:
+        return False, str(exc)
     try:
         out = subprocess.run(
             ["sudo", "-n", "systemctl", action, "allsky"],
             capture_output=True, text=True, timeout=60, check=False,
         )
+        failure = None if out.returncode == 0 else (
+            out.stderr or out.stdout or f"systemctl {action} failed").strip()
     except (OSError, subprocess.SubprocessError) as exc:
-        return False, str(exc)
-    if out.returncode != 0:
-        return False, (out.stderr or out.stdout or f"systemctl {action} failed").strip()
+        failure = str(exc)
+    if failure is not None:
+        try:
+            _set_pause(was_paused)
+        except OSError:
+            pass
+        return False, failure
     return True, f"Allsky {action} requested."
 
 

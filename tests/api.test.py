@@ -2,6 +2,7 @@
 """Runs allsky-ha-api.py against a fake ALLSKY_HOME and checks its endpoints."""
 import json
 import os
+import shutil
 import socket
 import stat
 import subprocess
@@ -48,8 +49,9 @@ class ApiTest(unittest.TestCase):
         bindir = os.path.join(cls.tmp.name, "bin")
         os.makedirs(bindir)
         cls.sudo_log = os.path.join(cls.tmp.name, "sudo.log")
+        cls.fail_file = os.path.join(cls.tmp.name, "sudo.fail")
         fake = os.path.join(bindir, "sudo")
-        write(fake, '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n[ "$3" = "is-active" ] && echo active\nexit 0\n' % cls.sudo_log)
+        write(fake, '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n[ "$3" = "is-active" ] && echo active\n[ -e "%s" ] && [ "$3" != "is-active" ] && exit 1\nexit 0\n' % (cls.sudo_log, cls.fail_file))
         os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
 
         write(os.path.join(home, "version"), "v2026.10.01_01\n")
@@ -152,6 +154,35 @@ class ApiTest(unittest.TestCase):
         self.assertIn("-n systemctl stop allsky", log)
         self.assertIn("-n systemctl start allsky", log)
         self.assertNotIn("reboot", log)
+
+    def test_control_failure_keeps_pause_state(self):
+        flag = os.path.join(self.tmp.name, "run/paused")
+        write(self.fail_file, "")
+        try:
+            self.assertEqual(self.call("/api/v1/control", "POST", {"action": "stop"})[0], 500)
+            self.assertFalse(os.path.exists(flag))
+            self.assertFalse(json.loads(self.call("/api/v1/state")[1])["allsky"]["paused"])
+            os.remove(self.fail_file)
+            self.assertEqual(self.call("/api/v1/control", "POST", {"action": "stop"})[0], 200)
+            write(self.fail_file, "")
+            self.assertEqual(self.call("/api/v1/control", "POST", {"action": "start"})[0], 500)
+            self.assertTrue(os.path.exists(flag))
+            self.assertTrue(json.loads(self.call("/api/v1/state")[1])["allsky"]["paused"])
+        finally:
+            if os.path.exists(self.fail_file):
+                os.remove(self.fail_file)
+            self.call("/api/v1/control", "POST", {"action": "start"})
+
+    def test_control_flag_oserror_returns_json(self):
+        flag_dir = os.path.join(self.tmp.name, "run")
+        shutil.rmtree(flag_dir, ignore_errors=True)
+        write(flag_dir, "")
+        try:
+            status, body, _ = self.call("/api/v1/control", "POST", {"action": "stop"})
+            self.assertEqual(status, 500)
+            self.assertFalse(json.loads(body)["ok"])
+        finally:
+            os.remove(flag_dir)
 
 
 class StandaloneTest(unittest.TestCase):
