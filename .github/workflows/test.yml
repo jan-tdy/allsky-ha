@@ -24,6 +24,7 @@ jobs:
       - name: Unit tests
         run: |
           bash tests/apt-persist.test.sh
+          bash tests/locks.test.sh
           bash tests/standalone.test.sh
           python3 tests/api.test.py
 

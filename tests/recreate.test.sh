@@ -103,6 +103,8 @@ check_state() {
     docker exec "$name" test ! -s /home/allsky/allsky/tmp/saveImage-pid.txt \
         || docker exec "$name" test ! -e /home/allsky/allsky/tmp/saveImage-pid.txt \
         || fail "${phase}: stale saveImage lock present"
+    docker exec "$name" sh -c 'cd /home/allsky/allsky/tmp && ! ls SaveImage-website-pid.txt timelapse-pid.txt >/dev/null 2>&1' \
+        || fail "${phase}: stale upload/timelapse lock present"
 }
 
 docker volume create "$vol" >/dev/null
@@ -138,8 +140,18 @@ boot "boot 1" && {
 }
 [ $rc -ne 0 ] && dump_logs
 
+echo "=== runtime: empty lock is cleared by the watchdog ==="
+docker exec "$name" sh -c 'cd /home/allsky/allsky/tmp && : > SaveImage-website-pid.txt && touch -d "2 minutes ago" SaveImage-website-pid.txt'
+sleep 25
+docker exec "$name" test ! -e /home/allsky/allsky/tmp/SaveImage-website-pid.txt \
+    || fail "boot 1: watchdog left an empty upload lock"
+
 echo "=== destroy container, keep /data ==="
 docker rm -f "$name" >/dev/null
+# Locks left behind by the dead container: empty one and one pointing at PID 1.
+docker run --rm -v "${vol}:/data" --entrypoint /bin/bash "$IMAGE" -c '
+    mkdir -p /data/allsky/tmp && cd /data/allsky/tmp && : > SaveImage-website-pid.txt && echo 1 > timelapse-pid.txt
+'
 
 echo "=== boot 2 (recreated container) ==="
 boot "boot 2" && {

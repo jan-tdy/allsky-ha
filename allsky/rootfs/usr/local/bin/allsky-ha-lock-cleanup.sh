@@ -1,27 +1,33 @@
 #!/bin/bash
-# s6 oneshot: clear a stale/empty saveImage.sh PID lock on every boot,
-# independently of whether the unattended install.sh run that follows
-# (in allsky-ha-first-run.sh) succeeds or fails.
+# Removes Allsky's one_instance() lock files (${ALLSKY_HOME}/tmp/*-pid.txt:
+# saveImage, timelapse and every upload.sh file type).
 #
-# History (0.5.34): this cleanup used to live inline in
-# allsky-ha-first-run.sh, with allsky-ha-watchdog depending on that
-# whole script succeeding, so the watchdog would not start cleaning up
-# a *stale* lock before a real, currently-running saveImage.sh could be
-# killed by a premature restart. But install.sh legitimately exits
-# non-zero on a first run with no camera attached yet (see
-# allsky-ha-first-run.sh), and that script's own lines 371-377 already
-# enable+start the core services (lighttpd, php-fpm, rsyslog, allsky,
-# allskyperiodic, allskyserver) *before* ever invoking install.sh. So
-# gating the watchdog's own startup on install.sh's exit code left
-# those already-enabled, already-running services with no watchdog
-# crash-recovery for the rest of that boot whenever install.sh failed
-# (Codex review finding on PR #31). 0.5.35 splits the lock cleanup out
-# into this own oneshot, which always exits 0, keeping the original
-# ordering guarantee (cleanup before the watchdog's first lock check)
-# without tying the watchdog's startup to install.sh's success at all.
+#   (no arg)  boot: remove all of them. Runs as an s6 oneshot before any
+#             Allsky service starts; the lock holders belonged to the old
+#             container and can't exist anymore, but /data kept the files.
+#   empty     remove locks that are empty and older than MIN_AGE seconds.
+#             Called by the watchdog.
+#
+# one_instance() treats an empty lock as held forever (/proc/ always
+# exists), so every later saveImage/upload aborts until the file is gone.
+# Always exits 0 so it never blocks startup.
 set -u
 
 ALLSKY_HOME="${ALLSKY_HOME:-/home/allsky/allsky}"
-rm -f "${ALLSKY_HOME}/tmp/saveImage-pid.txt" 2>/dev/null || true
+MIN_AGE="${ALLSKY_HA_LOCK_MIN_AGE:-30}"
+mode="${1:-boot}"
+
+shopt -s nullglob
+now="$(date +%s)"
+for f in "${ALLSKY_HOME}"/tmp/*-pid.txt; do
+    [ -f "$f" ] || continue
+    if [ "$mode" = "empty" ]; then
+        [ -s "$f" ] && continue
+        mtime="$(stat -c %Y "$f" 2>/dev/null)" || continue
+        [ $((now - mtime)) -ge "$MIN_AGE" ] || continue
+        echo "[allsky-ha] Removing empty lock file ${f##*/}."
+    fi
+    rm -f "$f" 2>/dev/null || true
+done
 
 exit 0
