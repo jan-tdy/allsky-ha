@@ -33,13 +33,8 @@ PAUSE_FLAG="/run/allsky-ha-api/paused"
 
 # Defensive default, same as allsky-ha-first-run.sh's own.
 ALLSKY_HOME="${ALLSKY_HOME:-/home/allsky/allsky}"
-SAVEIMAGE_LOCK="${ALLSKY_HOME}/tmp/saveImage-pid.txt"
 
 mkdir -p "$ENABLED_DIR"
-
-# 0.5.35: tracks whether $SAVEIMAGE_LOCK was ALREADY seen empty on the
-# previous loop iteration — see the empty-lock check below for why.
-saveimage_lock_was_empty="false"
 
 apt_save_tick=0
 
@@ -70,46 +65,9 @@ while :; do
     # shellcheck disable=SC1091
     source /usr/local/bin/allsky-ha-options.sh 2>/dev/null
 
-    # 0.5.35: self-heal an invalid (empty) saveImage.sh lock at RUNTIME,
-    # not just at boot. Codex review caught a real gap in the 0.5.34
-    # first-run-only cleanup: if saveImage.sh is force-killed (e.g. by
-    # an OOM kill, or manual intervention) mid-write to this file AFTER
-    # first-run has already completed for this boot, the empty lock
-    # then survives and Allsky's own one_instance() (scripts/
-    # functions.sh) keeps rejecting every future capture until the
-    # add-on is fully restarted — exactly the stuck-Live-View symptom
-    # 0.5.34 fixed, just re-triggered later in the same boot. An EMPTY
-    # lock file can never be valid (one_instance() always writes a real
-    # PID into it)...
-    #
-    # ...EXCEPT for one narrow, genuinely transient window: Codex review
-    # caught that one_instance() itself (`echo "${PID}" > "${PID_FILE}"`)
-    # opens this file with truncation (">"), which can momentarily
-    # create a legitimate, real, in-progress capture's lock as a
-    # zero-byte file an instant before the PID is actually written.
-    # Deleting it in that exact instant would be worse than the bug
-    # this is meant to fix: the live writer's own file descriptor still
-    # points at the now-unlinked inode (its own write still succeeds,
-    # harmlessly, into a detached, un-findable file), while a SECOND,
-    # brand new saveImage.sh invocation would then find no lock file at
-    # all, create its own, and run fully concurrently with the first —
-    # exactly the data-corruption scenario one_instance() exists to
-    # prevent in the first place. A real write like this completes in
-    # microseconds, so only remove an empty lock once it has been seen
-    # empty on two consecutive checks ~10s apart — overwhelmingly long
-    # enough to tell a stuck, invalid lock (0.5.34's own actual bug)
-    # apart from this narrow write-in-progress window.
-    if [ -f "$SAVEIMAGE_LOCK" ] && [ ! -s "$SAVEIMAGE_LOCK" ]; then
-        if [ "$saveimage_lock_was_empty" = "true" ]; then
-            echo "[allsky-ha-watchdog] Removing empty/invalid saveImage.sh lock file (empty for two consecutive checks)."
-            rm -f "$SAVEIMAGE_LOCK"
-            saveimage_lock_was_empty="false"
-        else
-            saveimage_lock_was_empty="true"
-        fi
-    else
-        saveimage_lock_was_empty="false"
-    fi
+    # An empty one_instance() lock (saveImage, timelapse, uploads) is never
+    # valid and blocks that job forever; clear it once it is 30s old.
+    /usr/local/bin/allsky-ha-lock-cleanup.sh empty
 
     # Record packages installed since the image was built (e.g. by Allsky's
     # WebUI "Update") so they get reinstalled after a container recreate.
