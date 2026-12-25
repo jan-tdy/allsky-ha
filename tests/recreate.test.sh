@@ -103,7 +103,7 @@ check_state() {
     docker exec "$name" test ! -s /home/allsky/allsky/tmp/saveImage-pid.txt \
         || docker exec "$name" test ! -e /home/allsky/allsky/tmp/saveImage-pid.txt \
         || fail "${phase}: stale saveImage lock present"
-    docker exec "$name" sh -c 'cd /home/allsky/allsky/tmp && ! ls SaveImage-website-pid.txt timelapse-pid.txt >/dev/null 2>&1' \
+    docker exec "$name" sh -c '! ls /home/allsky/allsky/tmp/SaveImage-website-pid.txt /home/allsky/allsky/tmp/timelapse-pid.txt >/dev/null 2>&1' \
         || fail "${phase}: stale upload/timelapse lock present"
 }
 
@@ -141,7 +141,8 @@ boot "boot 1" && {
 [ $rc -ne 0 ] && dump_logs
 
 echo "=== runtime: empty lock is cleared by the watchdog ==="
-docker exec "$name" sh -c 'cd /home/allsky/allsky/tmp && : > SaveImage-website-pid.txt && touch -d "2 minutes ago" SaveImage-website-pid.txt'
+docker exec "$name" sh -c 'mkdir -p /home/allsky/allsky/tmp && cd /home/allsky/allsky/tmp && : > SaveImage-website-pid.txt && touch -d "2 minutes ago" SaveImage-website-pid.txt' \
+    || fail "boot 1: could not plant empty lock"
 sleep 25
 docker exec "$name" test ! -e /home/allsky/allsky/tmp/SaveImage-website-pid.txt \
     || fail "boot 1: watchdog left an empty upload lock"
