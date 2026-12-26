@@ -38,7 +38,7 @@ echo "rc=${rc}" > "/out/${label}.rc"
 
 # On failure with the pretend camera, re-run the step that failed with tracing.
 if [ "${rc}" -ne 0 ] && [ "${FAKE_CAMERA:-0}" = "1" ]; then
-    ( cd "${ALLSKY_HOME}" && . ./variables.sh 2>/dev/null; \
+    ( cd "${ALLSKY_HOME}" && \
       bash -x scripts/makeChanges.sh --force --cameraTypeOnly --from install --addNewSettings camerainfo 'Camera' '' 'RPi;0;Module 3 Wide NoIR' \
       > "/out/${label}-makeChanges-trace.log" 2>&1; echo "makeChanges rc=$?" >> "/out/${label}-makeChanges-trace.log" )
 fi

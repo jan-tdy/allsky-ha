@@ -1,0 +1,57 @@
+name: Pin check (v2026.10.01_02)
+
+on:
+  push:
+    branches: [claude/project-thread-p6kqcu]
+  workflow_dispatch: {}
+
+jobs:
+  pin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which tag does main pin, and what changed upstream
+        run: |
+          old="$(sed -n 's/^\s*ALLSKY_VERSION: *"\(.*\)"/\1/p' allsky/build.yaml | head -n1)"
+          echo "pinned now: $old"
+          git clone -q --filter=blob:none https://github.com/AllskyTeam/allsky.git /tmp/up
+          cd /tmp/up && git fetch -q --tags
+          git tag -l 'v2026.*' | sort | tail -n 8
+          echo "--- diffstat $old..v2026.10.01_02"
+          git diff --stat "$old" v2026.10.01_02 | tail -n 60
+          echo "--- files our add-on depends on"
+          git diff --stat "$old" v2026.10.01_02 -- install.sh scripts/functions.sh scripts/installUpgradeFunctions.sh config_repo scripts/utilities/getRPiCameraInfo.sh scripts/utilities/makeChanges.sh src/sunwait html/includes || true
+          echo "--- log"
+          git log --oneline "$old..v2026.10.01_02" | head -n 40
+      - uses: docker/setup-buildx-action@v3
+      - name: Build OLD image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./allsky
+          platforms: linux/amd64
+          load: true
+          tags: allsky-ha-old:ci
+          build-args: |
+            BUILD_FROM=debian:bookworm-slim
+            ALLSKY_VERSION=v2026.10.01_01
+          cache-from: type=gha
+      - name: Build NEW image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./allsky
+          platforms: linux/amd64
+          load: true
+          tags: allsky-ha-new:ci
+          build-args: |
+            BUILD_FROM=debian:bookworm-slim
+            ALLSKY_VERSION=v2026.10.01_02
+          cache-from: type=gha
+      - name: Locks test against upstream functions.sh of _02
+        run: |
+          ALLSKY_FUNCTIONS=/tmp/up/scripts/functions.sh git -C /tmp/up checkout -q v2026.10.01_02
+          ALLSKY_FUNCTIONS=/tmp/up/scripts/functions.sh bash tests/locks.test.sh
+      - name: Recreate test on NEW image (fresh /data)
+        run: IMAGE=allsky-ha-new:ci bash tests/recreate.test.sh
+      - name: Existing /data from OLD image booted on NEW image
+        run: OLD_IMAGE=allsky-ha-old:ci NEW_IMAGE=allsky-ha-new:ci bash tests/pin/upgrade-path.test.sh
