@@ -33,7 +33,15 @@ stamp=/tmp/stamp.$$
 touch "${stamp}"; sleep 1
 
 timeout 1800 ./install.sh --unattended /home/allsky/unattended.txt </dev/null > "/out/${label}.log" 2>&1
-echo "rc=$?" > "/out/${label}.rc"
+rc=$?
+echo "rc=${rc}" > "/out/${label}.rc"
+
+# On failure with the pretend camera, re-run the step that failed with tracing.
+if [ "${rc}" -ne 0 ] && [ "${FAKE_CAMERA:-0}" = "1" ]; then
+    ( cd "${ALLSKY_HOME}" && . ./variables.sh 2>/dev/null; \
+      bash -x scripts/makeChanges.sh --force --cameraTypeOnly --from install --addNewSettings camerainfo 'Camera' '' 'RPi;0;Module 3 Wide NoIR' \
+      > "/out/${label}-makeChanges-trace.log" 2>&1; echo "makeChanges rc=$?" >> "/out/${label}-makeChanges-trace.log" )
+fi
 
 # Everything the run wrote outside ALLSKY_HOME (what a container recreate would lose).
 sudo find / -xdev -newer "${stamp}" -type f \
