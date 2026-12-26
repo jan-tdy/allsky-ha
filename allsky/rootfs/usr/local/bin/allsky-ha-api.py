@@ -224,6 +224,25 @@ def resolve_media(kind):
     return None
 
 
+def camera_from_settings(settings):
+    # v2026.10.01_02 stores "type;number;model[;sensor]" in "camerainfo";
+    # older settings files have separate cameratype/cameramodel/cameranumber.
+    info = settings.get("camerainfo")
+    if isinstance(info, str) and info.strip():
+        parts = [p.strip() for p in info.split(";")]
+        parts += [""] * (3 - len(parts))
+        try:
+            number = int(parts[1])
+        except ValueError:
+            number = None
+        return {"type": parts[0], "model": parts[2], "number": number}
+    return {
+        "type": settings.get("cameratype") or "",
+        "model": settings.get("cameramodel") or "",
+        "number": settings.get("cameranumber"),
+    }
+
+
 def build_state():
     settings = _read_json(_path("config", "settings.json")) or {}
     status = _read_json(_path("config", "status.json")) or {}
@@ -241,11 +260,7 @@ def build_state():
             "paused": bool(PAUSE_FLAG) and os.path.exists(PAUSE_FLAG),
             "installed": STANDALONE or os.path.exists(_path(".ha-install-complete")),
         },
-        "camera": {
-            "type": settings.get("cameratype") or "",
-            "model": settings.get("cameramodel") or "",
-            "number": settings.get("cameranumber"),
-        },
+        "camera": camera_from_settings(settings),
         "day_night": (variables.get("AS_DAY_OR_NIGHT") or {}).get("value"),
         "image": {
             "available": image is not None,
