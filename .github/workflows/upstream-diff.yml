@@ -13,11 +13,7 @@ jobs:
         run: |
           git clone -q --depth 1 --branch v2026.10.01_02 https://github.com/AllskyTeam/allsky.git /tmp/up
           cd /tmp/up
-          echo "--- options.json.repo camera entries"
-          grep -n -i -B2 -A14 '"camerainfo"' config_repo/options.json.repo | head -80
-          echo "--- who writes/reads camerainfo / cameratype / cameramodel / cameranumber (names only)"
-          grep -rn -i 'cameratype\|cameramodel\|cameranumber' --include='*.sh' --include='*.json.repo' --include='*.php' --include='*.py' --include='*.md' . | grep -v 'html/js' | cut -c1-190 | head -90
-          echo "--- migrations"
-          cat scripts/utilities/migrations/settings/README.md | head -50
-          ls scripts/utilities/migrations/settings/
-          for f in scripts/utilities/migrations/settings/*.sh; do echo "== $f"; cat "$f" | head -60; done
+          echo "--- variables.sh"; sed -n 255,300p variables.sh
+          echo "--- configbackuputil"; sed -n 980,1000p html/includes/configbackuputil.php
+          echo "--- install.sh convert"; sed -n 1810,1860p install.sh
+          echo "--- camera_info_part"; grep -rn -A12 'function camera_info_part' html/includes/*.php | head -30
