@@ -1,4 +1,4 @@
-name: Upstream diff (v2026.10.01_01 vs _02)
+name: Upstream camerainfo source
 
 on:
   push:
@@ -6,24 +6,18 @@ on:
   workflow_dispatch: {}
 
 jobs:
-  diff:
+  src:
     runs-on: ubuntu-latest
     steps:
-      - name: Is _02 a tag or a branch, and what changed
+      - name: camerainfo in upstream _02
         run: |
-          git ls-remote https://github.com/AllskyTeam/allsky.git 'refs/*v2026.10.01*' | sed 's/^/  /'
-          git clone -q --filter=blob:none https://github.com/AllskyTeam/allsky.git /tmp/up
+          git clone -q --depth 1 --branch v2026.10.01_02 https://github.com/AllskyTeam/allsky.git /tmp/up
           cd /tmp/up
-          old=refs/tags/v2026.10.01_01
-          new=refs/remotes/origin/v2026.10.01_02
-          git rev-parse --verify -q "$new" || new=refs/tags/v2026.10.01_02
-          echo "old=$(git rev-parse $old) new=$(git rev-parse $new)"
-          echo "--- commits"
-          git log --format='%h %ad %s' --date=short "$old..$new" | head -n 60
-          echo "--- diffstat"
-          git diff --stat "$old" "$new" | tail -n 80
-          echo "--- files the add-on depends on"
-          git diff --stat "$old" "$new" -- install.sh scripts/functions.sh scripts/installUpgradeFunctions.sh config_repo scripts/utilities/getRPiCameraInfo.sh scripts/utilities/makeChanges.sh src/sunwait html/includes scripts/addMessage.sh || true
-          echo "--- config_repo + functions.sh one_instance diff"
-          git diff "$old" "$new" -- config_repo | head -n 150
-          git diff "$old" "$new" -- scripts/functions.sh | head -n 200
+          echo "--- options.json.repo camera entries"
+          grep -n -i -B2 -A14 '"camerainfo"' config_repo/options.json.repo | head -80
+          echo "--- who writes/reads camerainfo / cameratype / cameramodel / cameranumber (names only)"
+          grep -rn -i 'cameratype\|cameramodel\|cameranumber' --include='*.sh' --include='*.json.repo' --include='*.php' --include='*.py' --include='*.md' . | grep -v 'html/js' | cut -c1-190 | head -90
+          echo "--- migrations"
+          cat scripts/utilities/migrations/settings/README.md | head -50
+          ls scripts/utilities/migrations/settings/
+          for f in scripts/utilities/migrations/settings/*.sh; do echo "== $f"; cat "$f" | head -60; done
