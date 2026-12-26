@@ -1,0 +1,62 @@
+name: Unattended install test (pre-release scripts)
+
+on:
+  push:
+    branches: [claude/project-thread-p6kqcu]
+  workflow_dispatch: {}
+
+jobs:
+  unattended:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ALLSKY_TAG: v2026.10.01_02
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build amd64 image on the new Allsky tag
+        uses: docker/build-push-action@v5
+        with:
+          context: ./allsky
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: allsky-ha-unattended:ci
+          build-args: |
+            BUILD_FROM=debian:bookworm-slim
+            ALLSKY_VERSION=${{ env.ALLSKY_TAG }}
+          cache-from: type=gha
+      - name: Syntax check Eric's files
+        run: |
+          bash -n tests/unattended/install.sh
+          bash -n tests/unattended/installUpgradeFunctions.sh
+          wc -l tests/unattended/*
+      - name: "Run A: no camera, explicit lat/long"
+        continue-on-error: true
+        run: |
+          mkdir -p out && chmod 777 out
+          docker run --rm -u allsky -e LAT=37.88 -e LON=-4.78 --entrypoint bash \
+            -v "$PWD/tests/unattended:/t:ro" -v "$PWD/out:/out" \
+            allsky-ha-unattended:ci /t/run.sh nocam
+      - name: "Run B: pretend Pi camera, lat/long auto"
+        continue-on-error: true
+        run: |
+          docker run --rm -u allsky -e FAKE_CAMERA=1 --entrypoint bash \
+            -v "$PWD/tests/unattended:/t:ro" -v "$PWD/out:/out" \
+            allsky-ha-unattended:ci /t/run.sh fakecam
+      - name: Summary
+        if: always()
+        run: |
+          for l in nocam fakecam; do
+            echo "=== $l: $(cat out/$l.rc 2>/dev/null)"
+            for f in install.sh installUpgradeFunctions.sh; do
+              echo "--- diff vs stock $f: +$(grep -c '^+[^+]' out/$l-$f.diff) -$(grep -c '^-[^-]' out/$l-$f.diff)"
+            done
+            echo "--- last 60 log lines"; tail -n 60 out/$l.log
+            echo "--- written outside ALLSKY_HOME"; cat out/$l-outside-allsky-home.txt
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unattended-out
+          path: out/
