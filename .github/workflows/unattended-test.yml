@@ -1,8 +1,6 @@
 name: Unattended install test (pre-release scripts)
 
 on:
-  push:
-    branches: [claude/project-thread-p6kqcu]
   workflow_dispatch: {}
 
 jobs:

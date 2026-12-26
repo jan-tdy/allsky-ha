@@ -1,0 +1,29 @@
+name: Upstream diff (v2026.10.01_01 vs _02)
+
+on:
+  push:
+    branches: [claude/project-thread-p6kqcu]
+  workflow_dispatch: {}
+
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Is _02 a tag or a branch, and what changed
+        run: |
+          git ls-remote https://github.com/AllskyTeam/allsky.git 'refs/*v2026.10.01*' | sed 's/^/  /'
+          git clone -q --filter=blob:none https://github.com/AllskyTeam/allsky.git /tmp/up
+          cd /tmp/up
+          old=refs/tags/v2026.10.01_01
+          new=refs/remotes/origin/v2026.10.01_02
+          git rev-parse --verify -q "$new" || new=refs/tags/v2026.10.01_02
+          echo "old=$(git rev-parse $old) new=$(git rev-parse $new)"
+          echo "--- commits"
+          git log --format='%h %ad %s' --date=short "$old..$new" | head -n 60
+          echo "--- diffstat"
+          git diff --stat "$old" "$new" | tail -n 80
+          echo "--- files the add-on depends on"
+          git diff --stat "$old" "$new" -- install.sh scripts/functions.sh scripts/installUpgradeFunctions.sh config_repo scripts/utilities/getRPiCameraInfo.sh scripts/utilities/makeChanges.sh src/sunwait html/includes scripts/addMessage.sh || true
+          echo "--- config_repo + functions.sh one_instance diff"
+          git diff "$old" "$new" -- config_repo | head -n 150
+          git diff "$old" "$new" -- scripts/functions.sh | head -n 200

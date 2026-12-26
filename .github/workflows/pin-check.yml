@@ -1,8 +1,6 @@
 name: Pin check (v2026.10.01_02)
 
 on:
-  push:
-    branches: [claude/project-thread-p6kqcu]
   workflow_dispatch: {}
 
 jobs:
