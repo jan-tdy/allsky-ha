@@ -108,6 +108,26 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.call("/api/v1/media/image", token=None)[0], 401)
         self.assertEqual(self.call("/api/v1/control", "POST", {"action": "stop"}, token=None)[0], 401)
 
+    def test_camera_from_camerainfo(self):
+        path = os.path.join(self.home, "config/settings.json")
+        with open(path) as fh:
+            original = fh.read()
+        try:
+            for info, expected in (
+                ("RPi;0;Module 3 Wide NoIR;imx708_wide_noir", {"type": "RPi", "model": "Module 3 Wide NoIR", "number": 0}),
+                ("ZWO;1;ASI178MC", {"type": "ZWO", "model": "ASI178MC", "number": 1}),
+                ("RPi", {"type": "RPi", "model": "", "number": None}),
+            ):
+                # camerainfo wins even if old keys are still present.
+                write(path, json.dumps({"camerainfo": info, "cameratype": "old", "cameramodel": "old", "cameranumber": 9}))
+                status, body, _ = self.call("/api/v1/state")
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(body)["camera"], expected, info)
+            write(path, json.dumps({"camerainfo": ""}))
+            self.assertEqual(json.loads(self.call("/api/v1/state")[1])["camera"], {"type": "", "model": "", "number": None})
+        finally:
+            write(path, original)
+
     def test_state(self):
         status, body, _ = self.call("/api/v1/state")
         self.assertEqual(status, 200)
@@ -115,7 +135,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(state["allsky"]["status"], "Running")
         self.assertEqual(state["allsky"]["version"], "v2026.10.01_01")
         self.assertEqual(state["allsky"]["service"], "active")
-        self.assertEqual(state["camera"]["model"], "imx477")
+        self.assertEqual(state["camera"], {"type": "RPi", "model": "imx477", "number": 0})
         self.assertEqual(state["day_night"], "NIGHT")
         self.assertTrue(state["image"]["available"])
         variables = state["variables"]
